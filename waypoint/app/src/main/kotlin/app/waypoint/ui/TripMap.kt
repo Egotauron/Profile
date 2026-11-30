@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -105,6 +106,9 @@ fun TripMap(
     onFavourite: ((String) -> Unit)? = null,
     /** A tap on the map itself (not a favourite). */
     onMapTap: (() -> Unit)? = null,
+    /** Keep the map on [user] as it moves (the map before a route); panning calls [onStopFollowing]. */
+    followUser: Boolean = false,
+    onStopFollowing: (() -> Unit)? = null,
 ) {
     if (!LocalMapRendering.current) {
         androidx.compose.foundation.layout.Box(
@@ -130,6 +134,22 @@ fun TripMap(
     }
 
     val favouriteIcons = rememberCategoryIcons()
+    // Following you: each new position, or starting to follow, moves the map there (closer in if
+    // it was far out); a gesture stops it.
+    val stopFollowing by androidx.compose.runtime.rememberUpdatedState(onStopFollowing)
+    LaunchedEffect(camera) {
+        androidx.compose.runtime.snapshotFlow { camera.moveReason }
+            .collect { if (it == org.maplibre.compose.camera.CameraMoveReason.GESTURE) stopFollowing?.invoke() }
+    }
+    LaunchedEffect(followUser, user) {
+        if (!followUser || user == null) return@LaunchedEffect
+        val position = camera.position
+        camera.animateTo(
+            position.copy(target = Position(user.lng, user.lat), zoom = if (position.zoom < 13.0) 15.0 else position.zoom),
+            duration = kotlin.time.Duration.parse("600ms"),
+        )
+    }
+
     MaplibreMap(
         modifier = modifier,
         baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else LocalDayMapStyle.current),

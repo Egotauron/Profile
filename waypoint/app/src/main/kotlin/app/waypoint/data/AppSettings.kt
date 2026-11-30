@@ -51,6 +51,8 @@ data class AppSettings(
     val dayMap: DayMap = DayMap.LIBERTY,
     /** Tilted (3D) view while following you on the navigation map; flat when off. */
     val tiltedMap: Boolean = true,
+    /** The screen stays on whenever Waypoint is open, not only while navigating. */
+    val keepScreenOn: Boolean = false,
     /** A line of GPS details on the navigation map, for diagnosing map jumps. */
     val showGpsDetails: Boolean = false,
     /** Open Waypoint when this Bluetooth device (your car) connects; null: don't. */

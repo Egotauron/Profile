@@ -50,6 +50,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             // Appearance (Settings): light or dark, the colour palette, route colour, day map.
             val look by graph.settings.settings.collectAsState()
+            // Settings: the screen stays on whenever Waypoint is open (navigation keeps it on anyway).
+            androidx.compose.runtime.LaunchedEffect(look.keepScreenOn) {
+                if (look.keepScreenOn) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
             val systemDark = isSystemInDarkTheme()
             val dark = when (look.themeMode) {
                 app.waypoint.data.ThemeMode.SYSTEM -> systemDark

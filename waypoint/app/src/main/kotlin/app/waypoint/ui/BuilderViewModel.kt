@@ -24,6 +24,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.map
+import app.waypoint.session.toLatLng
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -102,6 +105,12 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
+    /** Your position as it changes, every few seconds (the map's dot before a route is planned). */
+    fun locationUpdates(): kotlinx.coroutines.flow.Flow<LatLng> =
+        app.waypoint.session.GpsLocationProvider(getApplication()).locationUpdates(LIVE_DOT_MS)
+            .map { it.toLatLng() }
+            .onEach { if (!previewOnly) _here.value = it }
+
     fun refreshLocation() {
         if (previewOnly) return
         viewModelScope.launch { getApplication<Application>().currentLocation()?.let { _here.value = it } }
@@ -171,6 +180,8 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
     fun startAt(place: Place) = edit { it.copy(origin = Origin.Fixed(place)) }
 
     companion object {
+        const val LIVE_DOT_MS = 3_000L
+
         fun droppedPin(point: LatLng) = Place(latLng = point, label = "Dropped pin", address = "%.5f, %.5f".format(point.lat, point.lng))
     }
 

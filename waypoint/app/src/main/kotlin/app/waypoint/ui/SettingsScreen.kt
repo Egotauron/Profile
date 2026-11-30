@@ -141,6 +141,17 @@ fun SettingsScreen(onBack: () -> Unit) {
             Section("Appearance") {
                 AppearanceSettings(s) { change -> update(change) }
                 Toggle("Tilted (3D) map while navigating", s.tiltedMap) { v -> update { it.copy(tiltedMap = v) } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Keep the screen on")
+                        Text(
+                            if (s.keepScreenOn) "On whenever Waypoint is open, with or without a route."
+                            else "Only while navigating.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(s.keepScreenOn, { v -> update { it.copy(keepScreenOn = v) } })
+                }
             }
 
             Section("Open automatically") {

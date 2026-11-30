@@ -118,6 +118,21 @@ class ScreenshotTest {
         shoot("0-home") { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
     }
 
+    /** No route: the music player opened from the map, the buttons kept above it. */
+    @Test
+    fun homeMusicOpen() {
+        val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also {
+            it.showForPreview(plan.trip.copy(stops = emptyList(), name = null), null, plan.start)
+        }
+        shoot("0c-home-music-open", before = {
+            rule.onNode(
+                androidx.compose.ui.test.SemanticsMatcher("clicks to show music controls") {
+                    it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == "Show music controls"
+                },
+            ).performClick()
+        }) { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
     /** The planner dragged down: just the route summary with Start, the rest is map. */
     @Test
     fun tripBuilderCollapsed() = shoot("1b-trip-builder-collapsed", before = {

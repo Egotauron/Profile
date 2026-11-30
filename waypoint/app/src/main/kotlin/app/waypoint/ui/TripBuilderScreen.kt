@@ -2,6 +2,14 @@
 
 package app.waypoint.ui
 
+import androidx.compose.runtime.LaunchedEffect
+import app.waypoint.graph
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.filled.LocationSearching
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.heightIn
@@ -151,8 +159,18 @@ fun TripBuilderScreen(
         }
     }
 
-    // No stops yet: the whole screen is the map, with "Where to?" on top, like Google Maps.
+    // No stops yet: the whole screen is the map, with "Where to?" on top, like Google Maps, and
+    // the music, call and centre-on-me buttons on the right as while navigating.
     if (trip.stops.isEmpty()) {
+        val controls = rememberMapControls(LocalContext.current.graph.music)
+        // Following you (the dot moves every few seconds while this shows); panning stops it.
+        var following by remember { mutableStateOf(true) }
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+        LaunchedEffect(lifecycleOwner) {
+            lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { vm.locationUpdates().collect {} }
+        }
+        // Top of what's at the bottom (a card, the player), to keep the buttons above it.
+        var panelTop by remember { mutableFloatStateOf(Float.NaN) }
         Box(Modifier.fillMaxSize()) {
             TripMap(
                 Modifier.fillMaxSize(), trip, null, (trip.origin as? Origin.Fixed)?.place?.latLng, dark, user = here,
@@ -160,6 +178,8 @@ fun TripBuilderScreen(
                 favourites = favourites,
                 onFavourite = { id -> dropped = null; selected = id },
                 onMapTap = { selected = null },
+                followUser = following,
+                onStopFollowing = { following = false },
             )
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
@@ -191,17 +211,32 @@ fun TripBuilderScreen(
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
             }
-            val bottom = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
-            val tapped = favourites.firstOrNull { it.id == selected }
-            if (dropped != null) {
-                Pin(bottom)
-            } else if (tapped != null) {
-                FavouriteCard(
-                    tapped, bottom,
-                    onDirections = { selected = null; vm.directionsTo(tapped) },
-                    onEdit = { editing = FavouriteEdit.Existing(tapped) },
-                    onClose = { selected = null },
-                )
+            FloatingRightButtons(panelTop, Modifier.statusBarsPadding().padding(end = 12.dp)) {
+                RoundMapButton(if (following) "Following your position" else "Centre on my position", onClick = { following = true; vm.refreshLocation() }) {
+                    Icon(
+                        if (following) Icons.Filled.MyLocation else Icons.Filled.LocationSearching, null,
+                        tint = if (following) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
+                }
+                controls.buttons()
+            }
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp)
+                    .onGloballyPositioned { panelTop = it.positionInWindow().y },
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                val tapped = favourites.firstOrNull { it.id == selected }
+                if (dropped != null) {
+                    Pin(Modifier)
+                } else if (tapped != null) {
+                    FavouriteCard(
+                        tapped, Modifier,
+                        onDirections = { selected = null; vm.directionsTo(tapped) },
+                        onEdit = { editing = FavouriteEdit.Existing(tapped) },
+                        onClose = { selected = null },
+                    )
+                }
+                controls.panel?.invoke(Modifier.fillMaxWidth())
             }
         }
         editing?.let { edit -> FavouriteEditorFor(edit, vm, favourites) { editing = null } }
