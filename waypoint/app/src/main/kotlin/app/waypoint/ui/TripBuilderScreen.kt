@@ -2,6 +2,7 @@
 
 package app.waypoint.ui
 
+import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.runtime.LaunchedEffect
 import app.waypoint.graph
 import androidx.lifecycle.repeatOnLifecycle
@@ -162,12 +163,20 @@ fun TripBuilderScreen(
     // No stops yet: the whole screen is the map, with "Where to?" on top, like Google Maps, and
     // the music, call and centre-on-me buttons on the right as while navigating.
     if (trip.stops.isEmpty()) {
-        val controls = rememberMapControls(LocalContext.current.graph.music)
+        val context = LocalContext.current
+        val controls = rememberMapControls(context.graph.music)
         // Following you (the dot moves every few seconds while this shows); panning stops it.
         var following by remember { mutableStateOf(true) }
+        // Drive view (toggled on the map, remembered): like the navigation map, with your position
+        // twice a second.
+        val settings by context.graph.settings.settings.collectAsState()
+        val driveView = settings.driveView
+        val heading by vm.heading.collectAsState()
         val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-        LaunchedEffect(lifecycleOwner) {
-            lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) { vm.locationUpdates().collect {} }
+        LaunchedEffect(lifecycleOwner, driveView) {
+            lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                vm.locationUpdates(if (driveView) BuilderViewModel.LIVE_DRIVE_MS else BuilderViewModel.LIVE_DOT_MS).collect {}
+            }
         }
         // Top of what's at the bottom (a card, the player), to keep the buttons above it.
         var panelTop by remember { mutableFloatStateOf(Float.NaN) }
@@ -180,6 +189,8 @@ fun TripBuilderScreen(
                 onMapTap = { selected = null },
                 followUser = following,
                 onStopFollowing = { following = false },
+                driveView = driveView,
+                heading = heading,
             )
             Column(Modifier.fillMaxWidth().statusBarsPadding()) {
             Row(
@@ -212,6 +223,20 @@ fun TripBuilderScreen(
             )
             }
             FloatingRightButtons(panelTop, Modifier.statusBarsPadding().padding(end = 12.dp)) {
+                RoundMapButton(
+                    if (driveView) "Back to the flat map" else "Drive view",
+                    onClick = {
+                        val on = !driveView
+                        context.graph.settings.update { it.copy(driveView = on) }
+                        if (on) following = true
+                        android.widget.Toast.makeText(context, if (on) "Drive view" else "Map view", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                ) {
+                    Icon(
+                        if (driveView) Icons.Filled.Navigation else Icons.Outlined.Navigation, null,
+                        tint = if (driveView) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    )
+                }
                 RoundMapButton(if (following) "Following your position" else "Centre on my position", onClick = { following = true; vm.refreshLocation() }) {
                     Icon(
                         if (following) Icons.Filled.MyLocation else Icons.Filled.LocationSearching, null,

@@ -133,6 +133,21 @@ class ScreenshotTest {
         }) { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
     }
 
+    /** No route, drive view: following you, the arrow low on the screen, the toggle lit. */
+    @Test
+    fun homeDriveView() {
+        val application = ApplicationProvider.getApplicationContext<android.app.Application>()
+        application.graph.settings.update { it.copy(driveView = true) }
+        val vm = BuilderViewModel(application).also {
+            it.showForPreview(plan.trip.copy(stops = emptyList(), name = null), null, plan.start, heading = 30.0)
+        }
+        try {
+            shoot("0d-home-drive-view") { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+        } finally {
+            application.graph.settings.update { it.copy(driveView = false) }
+        }
+    }
+
     /** The planner dragged down: just the route summary with Start, the rest is map. */
     @Test
     fun tripBuilderCollapsed() = shoot("1b-trip-builder-collapsed", before = {

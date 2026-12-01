@@ -51,6 +51,11 @@ data class AppSettings(
     val dayMap: DayMap = DayMap.LIBERTY,
     /** Tilted (3D) view while following you on the navigation map; flat when off. */
     val tiltedMap: Boolean = true,
+    /**
+     * The map before a route in drive view (its toggle is on the map): following you, turned to
+     * your direction and tilted, like the navigation map.
+     */
+    val driveView: Boolean = false,
     /** The screen stays on whenever Waypoint is open, not only while navigating. */
     val keepScreenOn: Boolean = false,
     /** A line of GPS details on the navigation map, for diagnosing map jumps. */

@@ -2,9 +2,13 @@ package app.waypoint.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -109,13 +113,28 @@ fun TripMap(
     /** Keep the map on [user] as it moves (the map before a route); panning calls [onStopFollowing]. */
     followUser: Boolean = false,
     onStopFollowing: (() -> Unit)? = null,
-) {
+    /**
+     * Drive view, while following: like the navigation map, turned to [heading] (your direction
+     * of travel) and tilted, with you as an arrow low on the screen and the map moving under it.
+     */
+    driveView: Boolean = false,
+    heading: Double? = null,
+) = androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+    // In drive view you sit about 70% of the way down: MapLibre centres the target in what the
+    // top padding leaves.
+    val padTop = maxHeight * DRIVE_PAD_TOP
+    val puck = driveView && followUser && user != null
+    @Composable
+    fun Puck() {
+        if (puck) DrivePuck(heading != null, Modifier.align(androidx.compose.ui.Alignment.TopCenter).offset(y = padTop + (maxHeight - padTop) / 2 - DRIVE_PUCK / 2))
+    }
     if (!LocalMapRendering.current) {
         androidx.compose.foundation.layout.Box(
-            modifier.then(androidx.compose.ui.Modifier.background(if (dark) Color(0xFF1E2A26) else Color(0xFFDCE6E0))),
+            Modifier.matchParentSize().background(if (dark) Color(0xFF1E2A26) else Color(0xFFDCE6E0)),
             contentAlignment = androidx.compose.ui.Alignment.Center,
         ) { androidx.compose.material3.Text("map", color = Color(0xFF7A8A83)) }
-        return
+        Puck()
+        return@BoxWithConstraints
     }
     val camera = rememberCameraState(CameraPosition(target = Position(-0.1276, 51.5072), zoom = 11.0))
     // Nothing to frame (no stops yet): centre on you, once your location is known.
@@ -125,6 +144,8 @@ fun TripMap(
     // Re-framed when what's to show changes, or how much of the map is visible (the builder's sheet).
     LaunchedEffect(pts, bottomPadding) {
         if (pts.isEmpty()) return@LaunchedEffect
+        // Just you, and the map follows you anyway.
+        if (followUser && trip?.stops.isNullOrEmpty()) return@LaunchedEffect
         if (pts.size == 1) {
             camera.animateTo(CameraPosition(target = Position(pts[0].lng, pts[0].lat), zoom = 14.0))
         } else {
@@ -141,17 +162,38 @@ fun TripMap(
         androidx.compose.runtime.snapshotFlow { camera.moveReason }
             .collect { if (it == org.maplibre.compose.camera.CameraMoveReason.GESTURE) stopFollowing?.invoke() }
     }
-    LaunchedEffect(followUser, user) {
+    // Starting to follow (or switching view) sets the zoom; after that, your own zoom stays.
+    var fresh by remember { androidx.compose.runtime.mutableStateOf(true) }
+    LaunchedEffect(followUser, driveView) { if (followUser) fresh = true }
+    LaunchedEffect(followUser, user, driveView, heading, padTop) {
         if (!followUser || user == null) return@LaunchedEffect
         val position = camera.position
+        val start = fresh
+        fresh = false
+        val target = Position(user.lng, user.lat)
         camera.animateTo(
-            position.copy(target = Position(user.lng, user.lat), zoom = if (position.zoom < 13.0) 15.0 else position.zoom),
-            duration = kotlin.time.Duration.parse("600ms"),
+            if (driveView) {
+                CameraPosition(
+                    target = target, zoom = if (start) DRIVE_ZOOM else position.zoom, tilt = DRIVE_TILT,
+                    bearing = heading ?: position.bearing, padding = PaddingValues(top = padTop),
+                )
+            } else {
+                CameraPosition(target = target, zoom = if (position.zoom < 13.0) 15.0 else position.zoom)
+            },
+            duration = kotlin.time.Duration.parse(if (start) "800ms" else if (driveView) "500ms" else "600ms"),
         )
+    }
+    // Leaving drive view while not following: back to flat, north up.
+    var wasDrive by remember { androidx.compose.runtime.mutableStateOf(driveView) }
+    LaunchedEffect(driveView) {
+        if (wasDrive && !driveView && !followUser) {
+            camera.animateTo(camera.position.copy(tilt = 0.0, bearing = 0.0, padding = PaddingValues()), duration = kotlin.time.Duration.parse("600ms"))
+        }
+        wasDrive = driveView
     }
 
     MaplibreMap(
-        modifier = modifier,
+        modifier = Modifier.matchParentSize(),
         baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else LocalDayMapStyle.current),
         cameraState = camera,
         onMapClick = { _, _ -> onMapTap?.invoke(); ClickResult.Pass },
@@ -178,13 +220,37 @@ fun TripMap(
                 strokeColor = const(Color.White), strokeWidth = const(3.dp),
             )
         }
-        if (user != null) {
+        // In drive view you're the arrow over the map (Puck), not a dot on it.
+        if (user != null && !puck) {
             val me = rememberGeoJsonSource(GeoJsonData.JsonString(pointGeoJson(user)))
             CircleLayer(id = "me-halo", source = me, color = const(Palette.Drive), opacity = const(0.2f), radius = const(16.dp))
             CircleLayer(
                 id = "me", source = me, color = const(Palette.Drive), radius = const(7.dp),
                 strokeColor = const(Color.White), strokeWidth = const(2.5.dp),
             )
+        }
+    }
+    Puck()
+}
+
+private const val DRIVE_ZOOM = 16.0
+private const val DRIVE_TILT = 45.0
+private const val DRIVE_PAD_TOP = 0.4f
+private val DRIVE_PUCK = 44.dp
+
+/** You in drive view: an arrow pointing the way you're going (the map turns with you); a dot until you move. */
+@Composable
+private fun DrivePuck(moving: Boolean, modifier: Modifier) {
+    androidx.compose.material3.Surface(
+        modifier.size(DRIVE_PUCK), shape = androidx.compose.foundation.shape.CircleShape, color = Palette.Drive,
+        border = androidx.compose.foundation.BorderStroke(3.dp, Color.White), shadowElevation = 6.dp,
+    ) {
+        androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
+            if (moving) {
+                androidx.compose.material3.Icon(
+                    androidx.compose.material.icons.Icons.Filled.Navigation, "You", tint = Color.White, modifier = Modifier.size(24.dp),
+                )
+            }
         }
     }
 }

@@ -67,6 +67,10 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
     private val _here = MutableStateFlow<LatLng?>(null)
     val here: StateFlow<LatLng?> = _here.asStateFlow()
 
+    /** Your direction of travel (degrees from north) while moving; kept while you stand still. */
+    private val _heading = MutableStateFlow<Double?>(null)
+    val heading: StateFlow<Double?> = _heading.asStateFlow()
+
     var pickTarget: PickTarget = PickTarget.AddStop
 
     val favourites: StateFlow<List<Favourite>> = graph.repo.favourites.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
@@ -80,10 +84,11 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
     private var previewOnly = false
 
     @androidx.annotation.VisibleForTesting
-    internal fun showForPreview(trip: Trip, plan: Plan?, here: LatLng?) {
+    internal fun showForPreview(trip: Trip, plan: Plan?, here: LatLng?, heading: Double? = null) {
         previewOnly = true
         planJob?.cancel()
         _here.value = here
+        _heading.value = heading
         _trip.value = trip
         _plan.value = plan?.let { PlanState.Ready(it) } ?: PlanState.Empty
     }
@@ -105,9 +110,13 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
         )
     }
 
-    /** Your position as it changes, every few seconds (the map's dot before a route is planned). */
-    fun locationUpdates(): kotlinx.coroutines.flow.Flow<LatLng> =
-        app.waypoint.session.GpsLocationProvider(getApplication()).locationUpdates(LIVE_DOT_MS)
+    /**
+     * Your position (and direction) as it changes, while collected: every few seconds for the
+     * map's dot before a route is planned, twice a second ([LIVE_DRIVE_MS]) in drive view.
+     */
+    fun locationUpdates(intervalMs: Long = LIVE_DOT_MS): kotlinx.coroutines.flow.Flow<LatLng> =
+        app.waypoint.session.GpsLocationProvider(getApplication()).locationUpdates(intervalMs)
+            .onEach { if (!previewOnly) _heading.value = travelHeading(_heading.value, it.hasBearing(), it.bearing.toDouble(), it.speed.toDouble()) }
             .map { it.toLatLng() }
             .onEach { if (!previewOnly) _here.value = it }
 
@@ -181,6 +190,14 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
 
     companion object {
         const val LIVE_DOT_MS = 3_000L
+        const val LIVE_DRIVE_MS = 500L
+
+        /** Below this you're standing still: GPS directions then wander, so the last one is kept. */
+        const val MOVING_MPS = 1.0
+
+        /** The direction to show: the fix's own while moving, else [previous]. */
+        fun travelHeading(previous: Double?, hasBearing: Boolean, bearing: Double, speedMps: Double): Double? =
+            if (hasBearing && speedMps >= MOVING_MPS) bearing else previous
 
         fun droppedPin(point: LatLng) = Place(latLng = point, label = "Dropped pin", address = "%.5f, %.5f".format(point.lat, point.lng))
     }
