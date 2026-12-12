@@ -1,4 +1,5 @@
-# Builds the Waypoint Android app and publishes the APK as a GitHub Release.
+# Builds the Waypoint Android app and publishes the APK (your version) and the Play bundle (AAB)
+# as a GitHub Release.
 #   - Every push to main that touches waypoint/ makes a new release; the newest is always at
 #     https://github.com/Egotauron/Profile/releases/latest/download/Waypoint.apk
 #   - Pull requests only build and test, and attach the APK to the run.
@@ -59,25 +60,29 @@ jobs:
         env:
           WAYPOINT_KEYSTORE_PASSWORD: ${{ secrets.WAYPOINT_KEYSTORE_PASSWORD }}
         run: >
-          ./gradlew --no-daemon :trip:test :providers:test :app:assembleRelease
+          ./gradlew --no-daemon :trip:test :providers:test :app:assemblePersonalRelease :app:bundlePlayRelease
           -Pwaypoint.versionCode=$((200 + ${{ github.run_number }}))
           -Pwaypoint.versionName=$VERSION_NAME
 
-      - name: Name the APK
-        run: cp app/build/outputs/apk/release/app-arm64-v8a-release.apk Waypoint.apk
+      - name: Name the APK and the Play bundle
+        run: |
+          cp app/build/outputs/apk/personal/release/app-personal-arm64-v8a-release.apk Waypoint.apk
+          cp app/build/outputs/bundle/playRelease/app-play-release.aab Waypoint-play.aab
 
       - uses: actions/upload-artifact@v4
         with:
           name: Waypoint-${{ env.VERSION_NAME }}
-          path: waypoint/Waypoint.apk
+          path: |
+            waypoint/Waypoint.apk
+            waypoint/Waypoint-play.aab
 
       - name: Publish release
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "waypoint-v$VERSION_NAME" Waypoint.apk \
+          gh release create "waypoint-v$VERSION_NAME" Waypoint.apk Waypoint-play.aab \
             --title "Waypoint $VERSION_NAME" \
             --target "$GITHUB_SHA" \
             --latest \
-            --notes "Built from ${GITHUB_SHA::7}. On your phone: download Waypoint.apk below and open it to install or update (Android 10 or newer)."
+            --notes "Built from ${GITHUB_SHA::7}. On your phone: download Waypoint.apk below and open it to install or update (Android 10 or newer). Waypoint-play.aab is the Google Play version, for uploading in the Play Console."

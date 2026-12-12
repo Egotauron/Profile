@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Google Play version. Play only allows accessibility services that help people with
+  disabilities (or that pass a declaration review), so the service that presses WhatsApp's
+  call buttons isn't in this version. The rest of the call features still work.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <service
+            android:name=".calls.WhatsAppCallScreen"
+            tools:node="remove" />
+    </application>
+</manifest>

@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // Lists every library and its licence in the app (Settings → Open-source licences).
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 // Optional keys from local.properties (never committed). They can also be typed in Settings.
@@ -26,6 +28,26 @@ android {
         versionName = (findProperty("waypoint.versionName") as String?) ?: "0.1.0"
         buildConfigField("String", "STADIA_API_KEY", "\"${localProps.getProperty("stadia.apiKey", "")}\"")
         buildConfigField("String", "TFL_APP_KEY", "\"${localProps.getProperty("tfl.appKey", "")}\"")
+    }
+
+    // Two versions of the app from one codebase:
+    // - personal: yours, with everything. Installs as app.waypoint and updates from GitHub.
+    // - play: the Google Play version. It leaves out what Play doesn't allow (the WhatsApp
+    //   accessibility service, updating itself from GitHub, the call diagnostics) and has its own
+    //   app ID, so both can sit on one phone.
+    flavorDimensions += "store"
+    productFlavors {
+        create("personal") {
+            dimension = "store"
+            isDefault = true
+            buildConfigField("boolean", "STORE_BUILD", "false")
+        }
+        create("play") {
+            dimension = "store"
+            // The Play listing's ID. It can't change once the app is published.
+            applicationId = "app.waypoint.maps"
+            buildConfigField("boolean", "STORE_BUILD", "true")
+        }
     }
 
     // One APK per CPU: arm64-v8a for phones, x86_64 for the emulator. Keeps each APK about half the size.

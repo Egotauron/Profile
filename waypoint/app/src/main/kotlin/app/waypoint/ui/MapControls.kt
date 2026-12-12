@@ -91,7 +91,8 @@ fun rememberMapControls(music: MusicController): MapControls {
     // Diagnostic build: the report of the last WhatsApp call attempt, shown when one fails.
     val callReport by app.waypoint.calls.CallReports.last.collectAsState()
     var showCallReport by remember { mutableStateOf(false) }
-    LaunchedEffect(callReport) { if (callReport?.failed == true) showCallReport = true }
+    // Not in the Play version, where there's nobody to pass the report on to.
+    LaunchedEffect(callReport) { if (!app.waypoint.BuildConfig.STORE_BUILD && callReport?.failed == true) showCallReport = true }
 
     // Call audio output: the button steps through the outputs there are (Bluetooth, phone,
     // speaker); WhatsApp's own output button is pressed for it (see OutputSwitch).
@@ -127,7 +128,8 @@ fun rememberMapControls(music: MusicController): MapControls {
                 onAllowAccess = { explainAccess = true },
                 modifier = m,
                 output = output,
-                onOutput = if (!call.incoming && call.packageName in app.waypoint.calls.CallController.APPS.keys) {
+                // The Play version has no accessibility service to press WhatsApp's output button with.
+                onOutput = if (!app.waypoint.BuildConfig.STORE_BUILD && !call.incoming && call.packageName in app.waypoint.calls.CallController.APPS.keys) {
                     {
                         val target = app.waypoint.calls.WhatsAppOutput.cycle(calls.outputs.current(), calls.outputs.available())
                         when {
@@ -150,7 +152,7 @@ fun rememberMapControls(music: MusicController): MapControls {
                 onAllowContacts = { askContacts.launch(android.Manifest.permission.READ_CONTACTS) },
                 onCall = { callsOpen = false; placeCall(it) },
                 modifier = m,
-                onLastAttempt = if (callReport != null) ({ calls.refreshCallReport(); showCallReport = true }) else null,
+                onLastAttempt = if (!app.waypoint.BuildConfig.STORE_BUILD && callReport != null) ({ calls.refreshCallReport(); showCallReport = true }) else null,
             )
         }
         musicOpen -> { m ->

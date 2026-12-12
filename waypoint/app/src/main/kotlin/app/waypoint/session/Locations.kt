@@ -32,6 +32,14 @@ fun Context.hasLocationPermission(): Boolean =
 
 fun Location.toLatLng() = LatLng(latitude, longitude)
 
+/** The phone's last known position, without waiting for a fix; null without permission. */
+@SuppressLint("MissingPermission")
+fun Context.lastKnownLatLng(): LatLng? {
+    if (!hasLocationPermission()) return null
+    val lm = getSystemService(LocationManager::class.java)
+    return lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }?.toLatLng()
+}
+
 /** One fresh fix (or the last known one) for planning from "Current location". */
 @SuppressLint("MissingPermission")
 suspend fun Context.currentLocation(timeoutMs: Long = 8_000): LatLng? {

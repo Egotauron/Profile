@@ -24,9 +24,22 @@ You need Android 10 or newer and a computer with [Android Studio](https://develo
 2. On the phone: Settings → About phone → tap *Build number* 7 times. Then Settings → System → Developer options → turn on *USB debugging*.
 3. Plug the phone in, pick it in the device menu and press **Run**. The app is called *Waypoint*. The debug build installs as `app.waypoint.dev`.
 
-From a terminal instead: `./gradlew :app:installDebug`.
+From a terminal instead: `./gradlew :app:installPersonalDebug`.
 
 Install from Android Studio or `adb`, not by opening an APK file. Android blocks notification access, which the music controls need, for apps sideloaded from a file. If that already happened: App info → ⋮ → **Allow restricted settings**.
+
+### Your version and the Play Store version
+
+The app builds in two versions from the same code:
+
+| | **personal** (yours) | **play** (Google Play) |
+|---|---|---|
+| App ID | `app.waypoint` | `app.waypoint.maps` |
+| Updates | From GitHub (below) | Through Google Play |
+| WhatsApp call audio button and call reports | Yes | No: Play doesn't allow the accessibility service it needs |
+| Settings → *Get the latest version* | Yes | No: Play doesn't allow apps to update themselves |
+
+Android Studio builds *personal* unless you pick *play* under Build Variants. Every merge into `main` also builds the Play version as `Waypoint-play.aab` on the same GitHub release, ready to upload in the Play Console. It's signed with the same key, which Play uses as your upload key.
 
 ### Updates
 
@@ -101,8 +114,8 @@ If a trip is already running when the car connects, the car opens straight on it
 ```bash
 ./gradlew :trip:test :providers:test           # unit tests, using recorded real responses
 ./gradlew :providers:test -Pwaypoint.live=true # also call the real public services
-./gradlew :app:testDebugUnitTest               # renders the screens to app/build/screenshots/
-./gradlew :app:lintDebug :app:assembleDebug
+./gradlew :app:testPersonalDebugUnitTest       # renders the screens to app/build/screenshots/
+./gradlew :app:lintPersonalDebug :app:assemblePersonalDebug
 ```
 
 **Simulating a whole trip.** `TripSimulationTest` plans "Saturday in London" with the real services:
