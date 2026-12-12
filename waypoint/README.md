@@ -148,4 +148,7 @@ cargo run --release -- ../../providers/build/simulation/routes   # or ../../trip
 
 ## Data and licences
 
+Waypoint's own code is under the [MIT licence](LICENSE). Every library it uses, and its licence, is listed in the app under Settings → Open-source licences.
+
+
 Map data © OpenStreetMap contributors. Tiles by OpenFreeMap. Routing by Valhalla via Stadia Maps or the FOSSGIS server. Search by Photon (komoot). Powered by TfL Open Data. Transit outside London from Transitous. Navigation by Ferrostar (BSD-3).
