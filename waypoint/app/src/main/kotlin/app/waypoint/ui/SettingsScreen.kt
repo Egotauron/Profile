@@ -251,6 +251,7 @@ fun SettingsScreen(onLicences: () -> Unit = {}, onBack: () -> Unit) {
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(onClick = onLicences) { Text("Open-source licences") }
+                OutlinedButton(onClick = { openUri(context, PRIVACY_POLICY) }) { Text("Privacy policy") }
             }
 
             Text(
@@ -298,6 +299,9 @@ private fun DurationRow(label: String, value: Duration, options: List<Duration>,
         )
     }
 }
+
+/** Waypoint's privacy policy (waypoint/PRIVACY.md), also linked from the Play listing. */
+const val PRIVACY_POLICY = "https://github.com/Egotauron/Profile/blob/main/waypoint/PRIVACY.md"
 
 /** The newest Waypoint release (built by .github/workflows/waypoint-apk.yml). */
 const val LATEST_APK_PAGE = "https://github.com/Egotauron/Profile/releases/latest"
