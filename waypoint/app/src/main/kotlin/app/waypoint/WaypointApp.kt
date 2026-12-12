@@ -11,7 +11,10 @@ import app.waypoint.data.SettingsStore
 import app.waypoint.data.WaypointDatabase
 import app.waypoint.music.MusicController
 import app.waypoint.providers.CompositeTransitProvider
+import app.waypoint.providers.FallbackPlaceProvider
+import app.waypoint.providers.NoTransitProvider
 import app.waypoint.providers.PhotonPlaceProvider
+import app.waypoint.providers.StadiaPlaceProvider
 import app.waypoint.providers.TflClient
 import app.waypoint.providers.TflTransitProvider
 import app.waypoint.providers.TransitousTransitProvider
@@ -20,6 +23,7 @@ import app.waypoint.providers.defaultHttpClient
 import app.waypoint.session.TripSession
 import app.waypoint.trip.DriveArea
 import app.waypoint.trip.DriveTimeCalibration
+import app.waypoint.trip.PlaceProvider
 import app.waypoint.trip.TimeBucket
 import app.waypoint.trip.TransitProvider
 import app.waypoint.trip.TripPlanner
@@ -62,7 +66,13 @@ class AppGraph(val app: Application) {
     val settings = SettingsStore(app)
     val repo = Repository(WaypointDatabase.create(app).dao())
     val http = defaultHttpClient()
-    val places = PhotonPlaceProvider(client = http)
+    private val photon = PhotonPlaceProvider(client = http)
+
+    /** Stadia's geocoder when there's a key (built in or yours), with Photon as the backup. */
+    val places: PlaceProvider
+        get() = settings.current.effectiveStadiaKey.let { key ->
+            if (key.isBlank()) photon else FallbackPlaceProvider(StadiaPlaceProvider(key, client = http), photon)
+        }
 
     private val _calibration = MutableStateFlow(DriveTimeCalibration())
     val calibration: StateFlow<DriveTimeCalibration> = _calibration.asStateFlow()
@@ -73,14 +83,17 @@ class AppGraph(val app: Application) {
 
     val routeEndpoint: ValhallaRouteProvider.Endpoint
         get() = settings.current.let {
-            if (it.usesStadia) ValhallaRouteProvider.Endpoint.stadia(it.stadiaApiKey.trim()) else ValhallaRouteProvider.Endpoint.FOSSGIS
+            if (it.usesStadia) ValhallaRouteProvider.Endpoint.stadia(it.effectiveStadiaKey) else ValhallaRouteProvider.Endpoint.FOSSGIS
         }
 
     fun routes() = ValhallaRouteProvider(routeEndpoint, http)
 
-    fun tfl() = TflClient(settings.current.tflAppKey.trim().ifBlank { null }, client = http)
+    fun tfl() = TflClient(settings.current.effectiveTflKey.ifBlank { null }, client = http)
 
-    fun transit(): TransitProvider = CompositeTransitProvider(TflTransitProvider(tfl()), TransitousTransitProvider(client = http))
+    fun transit(): TransitProvider = CompositeTransitProvider(
+        TflTransitProvider(tfl()),
+        if (BuildConfig.TRANSIT_OUTSIDE_LONDON) TransitousTransitProvider(client = http) else NoTransitProvider,
+    )
 
     fun planner() = TripPlanner(
         routes = routes(),

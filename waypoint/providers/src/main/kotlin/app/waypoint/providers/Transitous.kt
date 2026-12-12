@@ -2,6 +2,7 @@ package app.waypoint.providers
 
 import app.waypoint.trip.LatLng
 import app.waypoint.trip.Polyline
+import app.waypoint.trip.ProviderException
 import app.waypoint.trip.Segment
 import app.waypoint.trip.TransitItinerary
 import app.waypoint.trip.TransitProvider
@@ -105,4 +106,10 @@ class CompositeTransitProvider(
         }
         return elsewhere.plan(from, to, departAt)
     }
+}
+
+/** Stands in for Transitous in a build that turns transit outside London off. */
+object NoTransitProvider : TransitProvider {
+    override suspend fun plan(from: LatLng, to: LatLng, departAt: Instant): List<TransitItinerary> =
+        throw ProviderException("Public transport outside London isn't available in this version")
 }
