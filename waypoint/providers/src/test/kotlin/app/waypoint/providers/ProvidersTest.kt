@@ -32,7 +32,7 @@ class ProvidersTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().code(200).body(fixture("valhalla_auto_3stops.json")).build())
             server.start()
-            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "test"))
+            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "test"), memo = null)
             val result = provider.route(
                 RouteRequest(TravelMode.DRIVE, listOf(chelsea) + stops, RouteOptions(avoidTolls = true)),
             )
@@ -88,7 +88,7 @@ class ProvidersTest {
             server.enqueue(MockResponse.Builder().code(400).body("""{"code":"PerimeterExceeded","message":"Perimeter of avoid polygons exceeds the max limit."}""").build())
             server.enqueue(MockResponse.Builder().code(200).body(fixture("valhalla_auto_3stops.json")).build())
             server.start()
-            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "test"))
+            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "test"), memo = null)
             val zone = listOf(LatLng(51.51, -0.15), LatLng(51.52, -0.08), LatLng(51.49, -0.09))
             val result = provider.route(RouteRequest(TravelMode.DRIVE, listOf(chelsea) + stops, RouteOptions(excludePolygons = listOf(zone))))
             assertTrue(result.exclusionsIgnored)
@@ -106,7 +106,7 @@ class ProvidersTest {
         MockWebServer().use { server ->
             server.enqueue(MockResponse.Builder().code(400).body("""{"code":"NoRoute","message":"No path could be found for input"}""").build())
             server.start()
-            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "Test router"))
+            val provider = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint(server.url("/route").toString(), 10, "Test router"), memo = null)
             val e = assertFailsWith<ProviderException> { provider.route(RouteRequest(TravelMode.WALK, listOf(chelsea, stops[0]))) }
             assertEquals("Test router: No path could be found for input", e.message)
         }
