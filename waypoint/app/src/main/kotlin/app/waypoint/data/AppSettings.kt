@@ -18,10 +18,13 @@ import kotlinx.serialization.json.Json
 /** Everything on the Settings screen (spec §6.7). */
 @Serializable
 data class AppSettings(
-    /** Stadia Maps free key (non-commercial). Empty = the public FOSSGIS Valhalla server. */
-    val stadiaApiKey: String = BuildConfig.STADIA_API_KEY,
-    /** TfL Unified API key; optional (raises the 50 requests/minute anonymous limit). */
-    val tflAppKey: String = BuildConfig.TFL_APP_KEY,
+    /**
+     * Your own Stadia Maps key, typed in Settings. Empty = the key built into the app
+     * ([BuildConfig.STADIA_API_KEY]), or the public FOSSGIS Valhalla server if there's none.
+     */
+    val stadiaApiKey: String = "",
+    /** Your own TfL Unified API key. Empty = the built-in one, or anonymous (50 requests/minute). */
+    val tflAppKey: String = "",
     val defaultContinuation: Continuation = Continuation.Auto,
     val defaultStay: Duration = Duration.ZERO,
     val defaultParkingTime: Duration = 5.minutes,
@@ -63,7 +66,10 @@ data class AppSettings(
     /** Open Waypoint when this Bluetooth device (your car) connects; null: don't. */
     val openOnConnect: app.waypoint.bluetooth.OpenOnConnect? = null,
 ) {
-    val usesStadia: Boolean get() = stadiaApiKey.isNotBlank()
+    /** The Stadia key in use: yours, else the built-in one. Never shown in Settings. */
+    val effectiveStadiaKey: String get() = stadiaApiKey.trim().ifBlank { BuildConfig.STADIA_API_KEY }
+    val effectiveTflKey: String get() = tflAppKey.trim().ifBlank { BuildConfig.TFL_APP_KEY }
+    val usesStadia: Boolean get() = effectiveStadiaKey.isNotBlank()
 
     /** The navigation voice: off when either switch says so. */
     val voice: app.waypoint.session.VoiceMode

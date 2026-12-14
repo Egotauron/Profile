@@ -36,6 +36,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 class ValhallaRouteProvider(
     val endpoint: Endpoint,
     private val client: OkHttpClient = defaultHttpClient(),
+    /** Recent responses, so unchanged legs aren't requested again ([ResponseMemo]). Null: always ask. */
+    private val memo: ResponseMemo? = ResponseMemo.shared,
 ) : RouteProvider {
 
     /** [locateUrl]: Valhalla's locate (Stadia calls it "nearest roads"), to name pavements. */
@@ -68,6 +70,7 @@ class ValhallaRouteProvider(
                 val (code, text) = client.fetch(
                     Request.Builder().url(url).post(body.toRequestBody("application/json".toMediaType())).build(),
                     "${endpoint.name} locate",
+                    memo, "$url\n$body",
                 )
                 if (code !in 200..299) throw ProviderException("${endpoint.name} locate: HTTP $code")
                 WalkwayNames.parseLocate(lenientJson.parseToJsonElement(text))
@@ -113,6 +116,7 @@ class ValhallaRouteProvider(
     private suspend fun post(body: String): Pair<Int, String> = client.fetch(
         Request.Builder().url(endpoint.url).post(body.toRequestBody("application/json".toMediaType())).build(),
         endpoint.name,
+        memo, "${endpoint.url}\n$body",
     )
 
     private fun parse(costing: String, options: JsonObject, body: String): List<NavRoute> = try {

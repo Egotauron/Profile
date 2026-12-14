@@ -58,6 +58,9 @@ jobs:
       - name: Test and build
         env:
           WAYPOINT_KEYSTORE_PASSWORD: ${{ secrets.WAYPOINT_KEYSTORE_PASSWORD }}
+          # Built-in service keys, so nobody installing the app needs their own (README, Keys).
+          STADIA_API_KEY: ${{ secrets.STADIA_API_KEY }}
+          TFL_APP_KEY: ${{ secrets.TFL_APP_KEY }}
         run: >
           ./gradlew --no-daemon :trip:test :providers:test :app:assembleRelease
           -Pwaypoint.versionCode=$((200 + ${{ github.run_number }}))

@@ -1,0 +1,3 @@
+{"geocoding":{"version":"2"},"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-0.1281,51.5079]},"properties":{"gid":"openstreetmap:address:node/2725836023","layer":"address","precision":"point","name":"Trafalgar Square 1","sources":[{"source":"openstreetmap","source_id":"node/2725836023"}],"formatted_address_line":"Trafalgar Square 1, London WC2N 5DN","coarse_location":"London, England, United Kingdom","address_components":{"number":"1","street":"Trafalgar Square","postal_code":"WC2N 5DN"}}}
+]}
