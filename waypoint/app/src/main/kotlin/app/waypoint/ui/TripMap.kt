@@ -25,6 +25,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.maplibre.compose.camera.CameraPosition
+import app.waypoint.session.lastKnownLatLng
 import org.maplibre.compose.camera.rememberCameraState
 import app.waypoint.data.FavouriteCategories
 import androidx.compose.ui.unit.em
@@ -136,7 +137,13 @@ fun TripMap(
         Puck()
         return@BoxWithConstraints
     }
-    val camera = rememberCameraState(CameraPosition(target = Position(-0.1276, 51.5072), zoom = 11.0))
+    // Opens where you last were; with no location yet, on the whole world rather than one city.
+    val mapContext = androidx.compose.ui.platform.LocalContext.current
+    val opening = remember { user ?: runCatching { mapContext.lastKnownLatLng() }.getOrNull() }
+    val camera = rememberCameraState(
+        if (opening != null) CameraPosition(target = Position(opening.lng, opening.lat), zoom = 13.0)
+        else CameraPosition(target = Position(10.0, 30.0), zoom = 1.5),
+    )
     // Nothing to frame (no stops yet): centre on you, once your location is known.
     val located = user != null
     val pts = remember(plan, trip, start, focusLeg, located) { framePoints(plan, trip, start, focusLeg).ifEmpty { listOfNotNull(user) } }

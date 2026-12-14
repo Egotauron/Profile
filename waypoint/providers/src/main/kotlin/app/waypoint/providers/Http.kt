@@ -24,10 +24,10 @@ import okhttp3.Request
 import okhttp3.Response
 
 /**
- * Identifies the app to the public services (Transitous asks for it; spec §2.1). No personal
- * details are sent.
+ * Identifies the app to the public services: its name, version and where to reach its maintainer
+ * (Transitous and the OSM-based services ask for a contact). Nothing about the user is sent.
  */
-const val USER_AGENT = "Waypoint/0.1 (personal multi-stop navigation prototype; Android)"
+const val USER_AGENT = "Waypoint/0.2 (Android; +https://github.com/Egotauron/Profile/tree/main/waypoint)"
 
 fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
     .connectTimeout(15, TimeUnit.SECONDS)

@@ -52,7 +52,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /** Settings (spec §6.7). */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onLicences: () -> Unit = {}, onBack: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val s by graph.settings.settings.collectAsState()
@@ -243,12 +243,22 @@ fun SettingsScreen(onBack: () -> Unit) {
                 Toggle("Show GPS details on the navigation map", s.showGpsDetails) { v -> update { it.copy(showGpsDetails = v) } }
             }
 
-            Section("Updates") {
+            // The Play version updates through Play: Play doesn't allow apps to update themselves.
+            if (!app.waypoint.BuildConfig.STORE_BUILD) Section("Updates") {
                 Text(
                     "Version ${app.waypoint.BuildConfig.VERSION_NAME}. New versions are published as an APK on GitHub; download it and open it to update.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(onClick = { openUri(context, LATEST_APK_PAGE) }) { Text("Get the latest version") }
+            }
+
+            Section("About") {
+                Text(
+                    "Waypoint ${app.waypoint.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onLicences) { Text("Open-source licences") }
+                OutlinedButton(onClick = { openUri(context, PRIVACY_POLICY) }) { Text("Privacy policy") }
             }
 
             Text(
@@ -296,6 +306,9 @@ private fun DurationRow(label: String, value: Duration, options: List<Duration>,
         )
     }
 }
+
+/** Waypoint's privacy policy (waypoint/PRIVACY.md), also linked from the Play listing. */
+const val PRIVACY_POLICY = "https://github.com/Egotauron/Profile/blob/main/waypoint/PRIVACY.md"
 
 /** The newest Waypoint release (built by .github/workflows/waypoint-apk.yml). */
 const val LATEST_APK_PAGE = "https://github.com/Egotauron/Profile/releases/latest"

@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // Lists every library and its licence in the app (Settings → Open-source licences).
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 // Optional keys from local.properties (never committed). They can also be typed in Settings.
@@ -32,6 +34,26 @@ android {
         buildConfigField("boolean", "TRANSIT_OUTSIDE_LONDON", "true")
         // True in the Play Store build (set by its product flavor): hides the key fields in Settings.
         buildConfigField("boolean", "STORE_BUILD", "false")
+    }
+
+    // Two versions of the app from one codebase:
+    // - personal: yours, with everything. Installs as app.waypoint and updates from GitHub.
+    // - play: the Google Play version. It leaves out what Play doesn't allow (the WhatsApp
+    //   accessibility service, updating itself from GitHub, the call diagnostics) and has its own
+    //   app ID, so both can sit on one phone.
+    flavorDimensions += "store"
+    productFlavors {
+        create("personal") {
+            dimension = "store"
+            isDefault = true
+            buildConfigField("boolean", "STORE_BUILD", "false")
+        }
+        create("play") {
+            dimension = "store"
+            // The Play listing's ID. It can't change once the app is published.
+            applicationId = "app.waypoint.maps"
+            buildConfigField("boolean", "STORE_BUILD", "true")
+        }
     }
 
     // One APK per CPU: arm64-v8a for phones, x86_64 for the emulator. Keeps each APK about half the size.

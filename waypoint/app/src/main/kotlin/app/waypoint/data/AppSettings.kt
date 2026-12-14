@@ -34,7 +34,8 @@ data class AppSettings(
     val avoidFerries: Boolean = false,
     /** Your car meets the ULEZ standards (most petrol cars from 2006 and diesels from 2015 do). */
     val ulezCompliantCar: Boolean = true,
-    val units: DistanceUnits = DistanceUnits.MILES,
+    /** Miles where the phone's region uses them (UK, US, Liberia, Myanmar), otherwise km. */
+    val units: DistanceUnits = defaultUnits(),
     /** Older on/off voice switch; off still wins (see [voice]). */
     val voiceGuidance: Boolean = true,
     /** On, quiet (road changes only) or off. */
@@ -86,10 +87,21 @@ data class AppSettings(
             avoidMotorways = avoidMotorways,
             avoidFerries = avoidFerries,
             distanceUnits = units,
-            language = "en-GB",
+            language = voiceLanguage(),
         ),
     )
 }
+
+/** Miles in the UK, the US, Liberia and Myanmar; kilometres everywhere else. */
+fun defaultUnits(region: String = java.util.Locale.getDefault().country): DistanceUnits =
+    if (region.uppercase() in setOf("GB", "US", "LR", "MM")) DistanceUnits.MILES else DistanceUnits.KILOMETERS
+
+/**
+ * Spoken and written directions in the phone's language ("it-IT", "de-DE"…). Valhalla falls back
+ * to English for languages it doesn't have.
+ */
+fun voiceLanguage(locale: java.util.Locale = java.util.Locale.getDefault()): String =
+    locale.toLanguageTag().takeIf { locale.language.isNotEmpty() && it != "und" } ?: "en-GB"
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)

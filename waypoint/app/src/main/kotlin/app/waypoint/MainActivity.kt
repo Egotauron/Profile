@@ -108,7 +108,8 @@ class MainActivity : ComponentActivity() {
                         composable("search") { SearchScreen(vm) { nav.popBackStack() } }
                         composable("timeline") { TimelineScreen(vm) { nav.popBackStack() } }
                         composable("saved") { SavedScreen(vm) { nav.popBackStack() } }
-                        composable("settings") { SettingsScreen { nav.popBackStack() } }
+                        composable("settings") { SettingsScreen(onLicences = { nav.navigate("licences") }) { nav.popBackStack() } }
+                        composable("licences") { app.waypoint.ui.LicencesScreen { nav.popBackStack() } }
                         composable("navigate") {
                             NavigationScreen(
                                 session = session,
