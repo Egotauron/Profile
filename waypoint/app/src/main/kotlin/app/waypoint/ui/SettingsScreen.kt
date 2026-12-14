@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import app.waypoint.BuildConfig
 import app.waypoint.graph
 import app.waypoint.music.MusicController
 import app.waypoint.music.TripStartMusic
@@ -73,21 +74,27 @@ fun SettingsScreen(onLicences: () -> Unit = {}, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Section("Routing") {
-                var stadia by remember { mutableStateOf(s.stadiaApiKey) }
-                OutlinedTextField(
-                    stadia, { stadia = it; update { st -> st.copy(stadiaApiKey = it.trim()) } },
-                    label = { Text("Stadia Maps API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (s.usesStadia) "Routing with Stadia Maps (free plan, non-commercial)."
-                    else "No key: routing with the public FOSSGIS Valhalla server (fair use; can't avoid the charge zone).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                var tfl by remember { mutableStateOf(s.tflAppKey) }
-                OutlinedTextField(
-                    tfl, { tfl = it; update { st -> st.copy(tflAppKey = it.trim()) } },
-                    label = { Text("TfL app key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
+                // Your own keys: for your personal build. The Play Store build uses the built-in ones only.
+                if (!BuildConfig.STORE_BUILD) {
+                    var stadia by remember { mutableStateOf(s.stadiaApiKey) }
+                    OutlinedTextField(
+                        stadia, { stadia = it; update { st -> st.copy(stadiaApiKey = it.trim()) } },
+                        label = { Text("Your own Stadia Maps API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        when {
+                            s.stadiaApiKey.isNotBlank() -> "Routing and search with Stadia Maps, using your key."
+                            s.usesStadia -> "Routing and search with Stadia Maps, built in. No key needed."
+                            else -> "No key: routing with the public FOSSGIS Valhalla server (fair use; can't avoid the charge zone)."
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    var tfl by remember { mutableStateOf(s.tflAppKey) }
+                    OutlinedTextField(
+                        tfl, { tfl = it; update { st -> st.copy(tflAppKey = it.trim()) } },
+                        label = { Text("Your own TfL app key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Toggle("Avoid tolls", s.avoidTolls) { v -> update { it.copy(avoidTolls = v) } }
                 Toggle("Avoid motorways", s.avoidMotorways) { v -> update { it.copy(avoidMotorways = v) } }
                 Toggle("Avoid ferries", s.avoidFerries) { v -> update { it.copy(avoidFerries = v) } }

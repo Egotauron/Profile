@@ -1,6 +1,6 @@
 # Waypoint privacy policy
 
-*Last updated: 12 December 2026*
+*Last updated: 14 December 2026*
 
 Waypoint is a free, open-source navigation app (MIT licence). It is made by an individual developer, [Egotauron on GitHub](https://github.com/Egotauron). This policy covers the Waypoint app on Google Play and the builds published on GitHub.
 
@@ -21,7 +21,7 @@ To do its job, Waypoint sends requests straight from your phone to these service
 | Service | What it receives | Why |
 |---|---|---|
 | [OpenFreeMap](https://openfreemap.org) | The map area you're looking at | Drawing the map |
-| [Photon by komoot](https://photon.komoot.io) | What you type in search, your current position (to show nearby results first), and the points you pick on the map | Finding places and addresses |
+| [Stadia Maps](https://stadiamaps.com), with [Photon by komoot](https://photon.komoot.io) as backup | What you type in search, your current position (to show nearby results first), and the points you pick on the map | Finding places and addresses |
 | [Valhalla (FOSSGIS)](https://valhalla.openstreetmap.de) or [Stadia Maps](https://stadiamaps.com) | Your start point, your stops and how you're travelling | Planning routes and re-routing during navigation |
 | [Transport for London](https://tfl.gov.uk) | Start and end points of public transport legs in London, and the stops you wait at | London journeys and live arrivals |
 | [Transitous](https://transitous.org) | Start and end points of public transport legs outside London | Public transport journeys |

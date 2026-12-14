@@ -128,7 +128,7 @@ fun LicencesScreen(onBack: () -> Unit) {
 private val DATA_SOURCES = listOf(
     "Map data © OpenStreetMap contributors, available under the Open Database License (openstreetmap.org/copyright).",
     "Map tiles by OpenFreeMap, using the OpenMapTiles schema © OpenMapTiles. Natural Earth relief (public domain).",
-    "Routing by Valhalla. Place search by Photon (komoot).",
+    "Routing by Valhalla via Stadia Maps or FOSSGIS. Place search by Stadia Maps and Photon (komoot).",
     "Powered by TfL Open Data. Contains OS data © Crown copyright and database rights.",
     "Public transport outside London from Transitous (transitous.org/sources).",
     "Turn-by-turn navigation by Ferrostar (BSD-3-Clause), maps drawn with MapLibre (BSD-2-Clause).",

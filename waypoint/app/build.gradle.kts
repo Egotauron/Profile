@@ -26,8 +26,14 @@ android {
         // CI passes increasing numbers so each new APK installs as an update.
         versionCode = (findProperty("waypoint.versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("waypoint.versionName") as String?) ?: "0.1.0"
-        buildConfigField("String", "STADIA_API_KEY", "\"${localProps.getProperty("stadia.apiKey", "")}\"")
-        buildConfigField("String", "TFL_APP_KEY", "\"${localProps.getProperty("tfl.appKey", "")}\"")
+        // Built-in service keys: local.properties on your computer, or the STADIA_API_KEY / TFL_APP_KEY
+        // environment variables (the GitHub workflow takes them from secrets). Users never need their own.
+        buildConfigField("String", "STADIA_API_KEY", "\"${localProps.getProperty("stadia.apiKey") ?: System.getenv("STADIA_API_KEY").orEmpty()}\"")
+        buildConfigField("String", "TFL_APP_KEY", "\"${localProps.getProperty("tfl.appKey") ?: System.getenv("TFL_APP_KEY").orEmpty()}\"")
+        // Transit outside London (Transitous). A switch to turn it off in a build without code changes.
+        buildConfigField("boolean", "TRANSIT_OUTSIDE_LONDON", "true")
+        // True in the Play Store build (set by its product flavor): hides the key fields in Settings.
+        buildConfigField("boolean", "STORE_BUILD", "false")
     }
 
     // Two versions of the app from one codebase:
