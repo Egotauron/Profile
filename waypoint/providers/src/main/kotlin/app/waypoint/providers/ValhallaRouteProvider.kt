@@ -4,6 +4,7 @@ import app.waypoint.trip.DistanceUnits
 import app.waypoint.trip.NavRoute
 import app.waypoint.trip.OsrmSplitter
 import app.waypoint.trip.ProviderException
+import app.waypoint.trip.ServiceUnreachableException
 import app.waypoint.trip.RouteOptions
 import app.waypoint.trip.RouteProvider
 import app.waypoint.trip.RouteRequest
@@ -108,9 +109,9 @@ class ValhallaRouteProvider(
             val plain = requestOptions(costing, options, withExclusions = false)
             val (code2, body2) = post(requestBody(costing, points, plain))
             if (code2 in 200..299) return RouteResult(parse(costing, plain, body2), exclusionsIgnored = true)
-            throw ProviderException(errorMessage(code2, body2))
+            throw failure(code2, body2)
         }
-        throw ProviderException(errorMessage(code, body))
+        throw failure(code, body)
     }
 
     private suspend fun post(body: String): Pair<Int, String> = client.fetch(
@@ -136,6 +137,9 @@ class ValhallaRouteProvider(
     } catch (e: Exception) {
         throw ProviderException("${endpoint.name}: unreadable route", e)
     }
+
+    private fun failure(code: Int, body: String): ProviderException =
+        if (code in RETRYABLE_STATUSES) ServiceUnreachableException(errorMessage(code, body)) else ProviderException(errorMessage(code, body))
 
     private fun errorMessage(code: Int, body: String): String {
         val msg = runCatching { lenientJson.parseToJsonElement(body).obj?.get("message").str }.getOrNull()

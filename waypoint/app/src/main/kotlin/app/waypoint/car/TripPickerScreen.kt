@@ -1,5 +1,7 @@
 package app.waypoint.car
 
+import app.waypoint.ui.friendlyMessage
+import app.waypoint.trip.runCatchingUnlessCancelled
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.ScreenManager
@@ -36,7 +38,7 @@ class TripPickerScreen(carContext: CarContext) : Screen(carContext) {
 
     init {
         lifecycleScope.launch {
-            combine(graph.session.preparedPlan, graph.repo.savedTrips) { p, s -> p to s }.collect { (p, s) ->
+            combine(graph.session.preparedPlan, graph.repo.savedTrips, graph.session.resumable) { p, s, _ -> p to s }.collect { (p, s) ->
                 prepared = p
                 saved = s
                 invalidate()
@@ -46,11 +48,24 @@ class TripPickerScreen(carContext: CarContext) : Screen(carContext) {
 
     override fun onGetTemplate(): Template {
         val items = ItemList.Builder()
+        // The trip that was under way when the app was closed.
+        graph.session.resumable.value?.let { s ->
+            items.addItem(
+                Row.Builder()
+                    .setTitle("Carry on: ${s.plan.trip.stops[s.stopNumber - 1].place.label}")
+                    .addText("Stop ${s.stopNumber} of ${s.plan.legs.size}")
+                    .setOnClickListener {
+                        graph.session.resume()
+                        screenManager.push(CarNavigationScreen(carContext))
+                    }
+                    .build(),
+            )
+        }
         prepared?.let { plan ->
             items.addItem(
                 Row.Builder()
                     .setTitle("Current trip: ${plan.trip.name ?: plan.trip.stops.last().place.label}")
-                    .addText("${plan.legs.size} stops · arrive ${Format.clock(plan.arriveAt)}")
+                    .addText("${plan.legs.size} stop${if (plan.legs.size == 1) "" else "s"} · arrive ${Format.clock(plan.arriveAt)}")
                     .setOnClickListener { screenManager.push(CarRoutePreviewScreen(carContext, plan)) }
                     .build(),
             )
@@ -64,7 +79,7 @@ class TripPickerScreen(carContext: CarContext) : Screen(carContext) {
                     .build(),
             )
         }
-        if (prepared == null && saved.isEmpty()) {
+        if (prepared == null && saved.isEmpty() && graph.session.resumable.value == null) {
             return MessageTemplate.Builder("Plan a trip on your phone, or save one, to start it here.")
                 .setTitle("Waypoint")
                 .setHeaderAction(Action.APP_ICON)
@@ -82,13 +97,13 @@ class TripPickerScreen(carContext: CarContext) : Screen(carContext) {
         lifecycleScope.launch {
             val start = carContext.currentLocation()
             val result = if (start == null) Result.failure(IllegalStateException("Waiting for your location"))
-            else runCatching { graph.planner().plan(trip.copy(time = app.waypoint.trip.TimeConstraint.LeaveNow), start, Clock.System.now()) }
+            else runCatchingUnlessCancelled { graph.planner().plan(trip.copy(time = app.waypoint.trip.TimeConstraint.LeaveNow), start, Clock.System.now()) }
             screenManager.pop()
             result.onSuccess {
                 graph.session.preparedPlan.value = it
                 screenManager.push(CarRoutePreviewScreen(carContext, it))
             }.onFailure { e ->
-                screenManager.push(CarMessageScreen(carContext, e.message ?: "Couldn't plan this trip"))
+                screenManager.push(CarMessageScreen(carContext, "Couldn't plan this trip. ${e.friendlyMessage()}"))
             }
         }
     }
@@ -118,7 +133,7 @@ class CarRoutePreviewScreen(carContext: CarContext, private val plan: Plan) : Co
     override fun onGetTemplate(): Template {
         val row = Row.Builder()
             .setTitle("${Format.clock(plan.departAt)} → ${Format.clock(plan.arriveAt)}")
-            .addText("${plan.legs.size} stops · ${Format.duration(plan.arriveAt - plan.departAt)} · ETA without live traffic")
+            .addText("${plan.legs.size} stop${if (plan.legs.size == 1) "" else "s"} · ${Format.duration(plan.arriveAt - plan.departAt)} · ETA without live traffic")
             .build()
         return RoutePreviewNavigationTemplate.Builder()
             .setTitle(plan.trip.name ?: plan.trip.stops.last().place.label)

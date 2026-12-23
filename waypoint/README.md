@@ -99,7 +99,9 @@ If a trip is already running when the car connects, the car opens straight on it
   - Each stop can override the mode used to get to it (*To here*).
   - Each stop is **Auto** (the next leg starts after the stay) or **Manual** (waits for *Start next leg*).
   - Drives can go to a car park (*Navigate to car park*). Mark *Park here* / *Lock bike here* to leave the vehicle behind.
-- The plan refreshes about a second after you stop editing. You get one ETA, warnings, and for Fastest legs the runner-up with a one-tap *Use* button.
+- The plan refreshes about a second after you stop editing, with the old one on screen meanwhile. You get one ETA, warnings, and for Fastest legs the runner-up with a one-tap *Use* button. While it's on screen, a *Leave now* plan is kept up to date.
+- Three or more stops in a roundabout order: Waypoint offers a shorter one (by straight-line distance, keeping the last stop last), with undo.
+- **✕** or Back closes the trip; *Undo* brings it back.
 - **Start:** turn-by-turn by voice. Music ducks while it speaks.
   - The top bar shows *Stop 2 of 5*, the music chip (tap to open your player; long-press to choose a default one) and ⋯ (*Open in Google Maps / Organic Maps / OsmAnd*, mute, *End trip*).
   - At each stop you get an Auto countdown (*Start now · Pause*) or a Manual card (*Start next leg · Skip next stop*).
@@ -107,6 +109,14 @@ If a trip is already running when the car connects, the car opens straight on it
 - **Music:** in Settings → *Music when a trip starts*, choose to resume what you last played or play a playlist from your default player. Players that don't let other apps browse them fall back to resuming.
 - **ULEZ:** turn off *My car meets the ULEZ standards* in Settings if it doesn't; London drives then show a ULEZ warning.
 - **Try it at home:** Settings → Testing → *Simulate location*. The app then follows each route without moving.
+
+## When things go wrong
+
+- **Android closes the app mid-trip:** the running trip is saved on the phone as it goes (`TripStore`, not backed up). Open Waypoint within 12 hours and it asks whether to carry on, with a new route from where you are. Android Auto lists it too.
+- **No connection:** a plan that failed is tried again when you're back online. On the road, a part whose route can't be fetched is retried after 5, 15 and then every 30 seconds, or when you tap *Try now*.
+- **No GPS for 12 seconds, or location switched off:** a notice over the map says so.
+- **A missed bus or train** is re-planned from the stop you're standing at, at most every two minutes.
+- **The timetable service is down:** the leg shows on foot with a warning that says that, not "no transit".
 
 ## How it fits together
 
@@ -149,7 +159,8 @@ cargo run --release -- ../../providers/build/simulation/routes   # or ../../trip
 
 ## Not built yet / known gaps
 
-- **Not tried on a real phone or car yet.** These were all checked without a device: the trip logic on a simulated day, guidance in Ferrostar's engine, and the screens rendered on the JVM. What hasn't been checked is the live map, GPS, voice, music controls and Android Auto.
+- **Automated checks don't cover a real phone or car.** They cover the trip logic on a simulated day, guidance in Ferrostar's engine, and the screens rendered on the JVM. The live map, GPS, voice, music, calls and Android Auto need trying on a device.
+- **Stops can't be added during a trip.** End it, add the stop in the planner and start again.
 - **Phase 4 offline mode** (on-device Valhalla + PMTiles regions) isn't built, and nor are iOS/CarPlay.
 - **The charge-zone and ULEZ boundaries are hand-drawn.** The charge zone runs just inside the Inner Ring Road (Mon–Fri 07–18; weekends and bank holidays 12–18); the ULEZ uses the rough Greater London outline. One-off bank holidays aren't included; check TfL before relying on it. Driving *around* the charge zone needs a routing server that accepts large polygons, which the public one doesn't.
 - **Organic Maps only gets the next stop.** Its link format has no intermediate stops. Google Maps and OsmAnd get them all.

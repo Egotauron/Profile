@@ -6,7 +6,25 @@ import kotlin.time.Instant
 // Providers sit behind interfaces (spec §2.2) so Stadia → on-device Valhalla, Photon public →
 // self-hosted, etc. are configuration changes.
 
-class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class ProviderException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+/** The service couldn't be reached or is down: trying again later may well work. */
+class ServiceUnreachableException(message: String, cause: Throwable? = null) : ProviderException(message, cause)
+
+/** True when this failure (or what caused it) is a service that couldn't be reached. */
+fun Throwable.isServiceUnreachable(): Boolean = generateSequence(this) { it.cause }.take(8).any { it is ServiceUnreachableException }
+
+/**
+ * [runCatching] for suspending work: being cancelled isn't a failure, so it isn't caught. With
+ * plain runCatching, replacing a request with a newer one reports the old one as an error.
+ */
+inline fun <T> runCatchingUnlessCancelled(block: () -> T): Result<T> = try {
+    Result.success(block())
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(e)
+}
 
 /** Options shared by every Valhalla request in a trip. */
 data class RouteOptions(

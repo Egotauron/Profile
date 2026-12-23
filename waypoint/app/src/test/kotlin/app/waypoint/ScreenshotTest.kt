@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.positionInWindow
 import app.waypoint.ui.ArrivalCard
 import app.waypoint.ui.FloatingRightButtons
 import app.waypoint.ui.BuilderViewModel
+import app.waypoint.ui.PlanState
 import app.waypoint.ui.LocalMapRendering
 import app.waypoint.ui.TimelineList
 import app.waypoint.ui.TransitRideCard
@@ -131,6 +132,51 @@ class ScreenshotTest {
                 },
             ).performClick()
         }) { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** One place to go: how long, Start, how to travel; the rest folded away. */
+    @Test
+    fun oneStop() = planner("1c-one-stop") { vm -> vm.showForPreview(single(), null, plan.start); vm.showStateForPreview(PlanState.Ready(singlePlan())) }
+
+    @Test
+    fun replanning() = planner("1d-replanning") { vm -> vm.showForPreview(single(), null, plan.start); vm.showStateForPreview(PlanState.Planning(singlePlan())) }
+
+    @Test
+    fun offline() = planner("1e-offline", dark = true) { vm ->
+        vm.showForPreview(single(), null, plan.start)
+        vm.showStateForPreview(PlanState.Failed("Couldn't plan this trip. No internet connection.", connection = true))
+    }
+
+    /** Stops in a roundabout order: a shorter one is offered. */
+    @Test
+    fun shorterOrder() = planner("1f-shorter-order") { vm ->
+        val s = plan.trip.stops.map { it.copy(leaveVehicle = false) }
+        vm.showForPreview(plan.trip.copy(stops = listOf(s[4], s[0], s[3], s[1], s.last())), null, plan.start)
+        vm.showStateForPreview(PlanState.Planning())
+    }
+
+    private fun single() = plan.trip.copy(name = null, stops = plan.trip.stops.take(1).map { it.copy(continuation = null, stay = null) }, time = app.waypoint.trip.TimeConstraint.LeaveNow)
+    private fun singlePlan() = plan.copy(trip = single(), legs = plan.legs.take(1))
+    private fun planner(name: String, dark: Boolean = false, show: (BuilderViewModel) -> Unit) {
+        val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also(show)
+        shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** When something's wrong on the way: GPS lost, location off, a part that couldn't start; and undo. */
+    @Test
+    fun notices() = shoot("20-notices") {
+        val controls = object : app.waypoint.session.TripControls {
+            override fun startNextLeg() = Unit
+            override fun skipNextStop() = Unit
+            override fun pauseCountdown() = Unit
+            override fun confirm(action: app.waypoint.session.UserAction) = Unit
+        }
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            app.waypoint.ui.GpsNotice(app.waypoint.session.GpsStatus.SEARCHING)
+            app.waypoint.ui.GpsNotice(app.waypoint.session.GpsStatus.OFF)
+            app.waypoint.ui.StuckCard(controls, app.waypoint.session.SegmentUi.Stuck("No internet connection."))
+            app.waypoint.ui.UndoBar("Trip closed") {}
+        }
     }
 
     /** No route, drive view: following you, the arrow low on the screen, the toggle lit. */

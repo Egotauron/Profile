@@ -1,5 +1,7 @@
 package app.waypoint.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -247,7 +249,7 @@ fun RoundMapButton(label: String, onClick: () -> Unit, onLongClick: (() -> Unit)
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
-        modifier = Modifier.size(56.dp).clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.size(56.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }

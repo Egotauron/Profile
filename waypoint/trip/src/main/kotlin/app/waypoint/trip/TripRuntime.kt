@@ -1,21 +1,58 @@
 package app.waypoint.trip
 
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
+@Serializable
 sealed interface TripPhase {
+    @Serializable @SerialName("not-started")
     data object NotStarted : TripPhase
+    @Serializable @SerialName("on-leg")
     data class OnLeg(val legIndex: Int, val startedAt: Instant) : TripPhase
+    @Serializable @SerialName("at-stop")
     data class AtStop(val stopIndex: Int, val arrivedAt: Instant, val wait: StopWait) : TripPhase
+    @Serializable @SerialName("finished")
     data class Finished(val at: Instant) : TripPhase
 }
 
+@Serializable
 sealed interface StopWait {
     /** Auto: the next leg starts by itself at [until] ("Continuing to Stop 3 in 2:00"). */
+    @Serializable @SerialName("countdown")
     data class Countdown(val until: Instant) : StopWait
     /** Manual (or a paused countdown): waits for "Start next leg". */
+    @Serializable @SerialName("for-you")
     data object ForYou : StopWait
+}
+
+/**
+ * A running trip, saved as it goes so it can carry on if Android closes the app: the plan, where
+ * it had got to, and which part of the current leg ([segmentIndex]).
+ */
+@Serializable
+data class TripSnapshot(val plan: Plan, val phase: TripPhase, val segmentIndex: Int, val savedAt: Instant) {
+    /** Worth offering to carry on: still under way, recent, and pointing at a real leg or stop. */
+    fun resumable(now: Instant): Boolean = now - savedAt < MAX_AGE && when (val p = phase) {
+        is TripPhase.OnLeg -> p.legIndex in plan.legs.indices
+        is TripPhase.AtStop -> p.stopIndex in 0 until plan.legs.lastIndex
+        else -> false
+    }
+
+    /** "Stop 2 of 5": the stop being travelled to or waited at, 1-based. */
+    val stopNumber: Int
+        get() = when (val p = phase) {
+            is TripPhase.OnLeg -> p.legIndex + 1
+            is TripPhase.AtStop -> p.stopIndex + 1
+            else -> 1
+        }
+
+    companion object {
+        val MAX_AGE: Duration = 12.hours
+    }
 }
 
 sealed interface RuntimeEffect {
@@ -179,6 +216,16 @@ class TripRuntime(plan: Plan) {
     }
 
     companion object {
+        /**
+         * A trip carried on from a [TripSnapshot]. A countdown that ran out while the app was closed
+         * waits for you instead of setting off by itself.
+         */
+        fun restore(s: TripSnapshot, now: Instant): TripRuntime = TripRuntime(s.plan).apply {
+            val at = s.phase as? TripPhase.AtStop
+            val wait = at?.wait
+            phase = if (wait is StopWait.Countdown && wait.until <= now) at.copy(wait = StopWait.ForYou) else s.phase
+        }
+
         val BEHIND_THRESHOLD: Duration = 5.minutes
         val EARLY_LATE_THRESHOLD: Duration = 2.minutes
     }

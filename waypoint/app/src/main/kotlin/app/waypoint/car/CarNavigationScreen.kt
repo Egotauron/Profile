@@ -176,6 +176,7 @@ class CarNavigationScreen(carContext: CarContext) : ComposableScreen(carContext,
         is SegmentUi.TransitWait -> "Take the ${seg.ride.line} from ${seg.ride.board.name}"
         is SegmentUi.TransitRide -> "Ride to ${seg.ride.alight.name}"
         is SegmentUi.Preparing -> seg.text
+        is SegmentUi.Stuck -> "${seg.text} Trying again"
         else -> "Stop ${s.stopNumber} of ${s.stopCount}: ${s.stopName}"
     }
 

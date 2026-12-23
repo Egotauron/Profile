@@ -264,6 +264,8 @@ enum class Warning {
     LATE_FOR_ARRIVE_BY,
     /** No transit journey uses only the allowed vehicles; walking is shown instead. */
     NO_TRANSIT_MATCH,
+    /** The timetable service couldn't be reached, so there may be transit; walking is shown for now. */
+    TRANSIT_UNREACHABLE,
     /** Info: drive times use the drive-time factor, not live traffic. */
     NO_LIVE_TRAFFIC,
     /** The routing server can't avoid the charge zone, so the route may enter it. */

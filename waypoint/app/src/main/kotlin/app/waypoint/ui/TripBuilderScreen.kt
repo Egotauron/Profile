@@ -2,6 +2,24 @@
 
 package app.waypoint.ui
 
+import kotlinx.coroutines.delay
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.alpha
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material.icons.filled.Route
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.background
+import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.outlined.Navigation
 import androidx.compose.runtime.LaunchedEffect
 import app.waypoint.graph
@@ -126,7 +144,7 @@ fun TripBuilderScreen(
     val trip by vm.trip.collectAsState()
     val planState by vm.plan.collectAsState()
     val here by vm.here.collectAsState()
-    val plan = (planState as? PlanState.Ready)?.plan
+    val plan = planState.shown
     val start = (trip.origin as? Origin.Fixed)?.place?.latLng ?: here
     var saveDialog by remember { mutableStateOf(false) }
 
@@ -178,6 +196,9 @@ fun TripBuilderScreen(
                 vm.locationUpdates(if (driveView) BuilderViewModel.LIVE_DRIVE_MS else BuilderViewModel.LIVE_DOT_MS).collect {}
             }
         }
+        BackHandler(enabled = dropped != null || selected != null) { dropped = null; selected = null }
+        val closed by vm.closed.collectAsState()
+        LaunchedEffect(closed) { if (closed != null) { delay(UNDO_MS); vm.forgetClosed() } }
         // Top of what's at the bottom (a card, the player), to keep the buttons above it.
         var panelTop by remember { mutableFloatStateOf(Float.NaN) }
         Box(Modifier.fillMaxSize()) {
@@ -262,6 +283,7 @@ fun TripBuilderScreen(
                     )
                 }
                 controls.panel?.invoke(Modifier.fillMaxWidth())
+                closed?.let { UndoBar(if (it.stops.size == 1) "Route closed" else "Trip closed", onUndo = vm::undoClear) }
             }
         }
         editing?.let { edit -> FavouriteEditorFor(edit, vm, favourites) { editing = null } }
@@ -274,34 +296,60 @@ fun TripBuilderScreen(
     val density = LocalDensity.current
     val screen = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     val navBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val sheetMax = screen * 0.72f
-    var summaryHeight by remember { mutableStateOf(140.dp) }
-    // Material's drag handle is 48 dp tall; the summary sits right under it.
-    val peek = summaryHeight + 48.dp + navBar
+    val sheetMax = screen * 0.66f
+    var summaryHeight by remember { mutableStateOf(80.dp) }
+    val peek = summaryHeight + SHEET_HANDLE + navBar
     val sheet = rememberBottomSheetScaffoldState(rememberStandardBottomSheetState(initialValue = SheetValue.Expanded))
     // The route is framed in what the sheet leaves visible, once it settles.
     val mapBottom = if (sheet.bottomSheetState.currentValue == SheetValue.Expanded) sheetMax else peek
 
+    LaunchedEffect(Unit) { vm.forgetClosed() }
+    // "Leave now" keeps meaning now while the plan is on screen.
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                vm.refreshIfStale()
+                delay(30_000)
+            }
+        }
+    }
+    // Back: the pin, then the sheet down to the route, then the trip (which can be undone).
+    BackHandler {
+        when {
+            dropped != null -> dropped = null
+            sheet.bottomSheetState.currentValue == SheetValue.Expanded -> scope.launch { sheet.bottomSheetState.partialExpand() }
+            else -> vm.clear()
+        }
+    }
+
     BottomSheetScaffold(
         scaffoldState = sheet,
         sheetPeekHeight = peek,
+        sheetContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        sheetDragHandle = {
+            Box(Modifier.fillMaxWidth().height(SHEET_HANDLE).semantics { contentDescription = "Drag handle" }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(36.dp, 4.dp).background(MaterialTheme.colorScheme.outlineVariant, CircleShape))
+            }
+        },
         sheetContent = {
-            Column(Modifier.heightIn(max = sheetMax)) {
+            Column(Modifier.heightIn(max = sheetMax - SHEET_HANDLE)) {
                 Box(Modifier.onSizeChanged { summaryHeight = with(density) { it.height.toDp() } }) {
-                    SummaryBar(planState, trip, onTimeline, onStart, vm::replan)
+                    SummaryBar(planState, trip, onTimeline, onStart, { vm.replan() })
                 }
                 LazyColumn(
                     Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp + navBar),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp + navBar),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    item { StartAndTime(vm, trip, onSearch) }
                     item { TripModeBar(vm, trip) }
+                    item { StartAndTime(vm, trip, onSearch) }
+                    if (trip.stops.size > 2) item { OrderSuggestion(vm, trip, here) }
                     itemsIndexed(trip.stops, key = { _, st -> st.id }) { i, stop ->
-                        StopCard(vm, trip, stop, i, plan?.legs?.getOrNull(i), onSearch)
+                        StopCard(vm, trip, stop, i, plan?.legs?.firstOrNull { it.toStopId == stop.id }, onSearch)
                     }
                     item {
-                        OutlinedButton(
+                        FilledTonalButton(
                             onClick = { onSearch(PickTarget.AddStop) },
                             enabled = trip.stops.size < Trip.MAX_STOPS,
                             modifier = Modifier.fillMaxWidth(),
@@ -311,10 +359,11 @@ fun TripBuilderScreen(
                             Text(if (trip.stops.size < Trip.MAX_STOPS) "Add stop" else "10 stops is the most a trip can have")
                         }
                     }
+                    if (trip.stops.size > 1) item { AtEachStop(vm, trip) }
                     item {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { saveDialog = true }) { Text("Save trip") }
-                            TextButton(onClick = vm::clear) { Text("Clear") }
+                            TextButton(onClick = vm::clear) { Text("Close trip") }
                         }
                     }
                 }
@@ -329,14 +378,20 @@ fun TripBuilderScreen(
             )
             Column(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 3.dp, shadowElevation = 2.dp) {
-                        Text(
-                            trip.name ?: "New trip", style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
+                    MapButton(Icons.Filled.Close, "Close trip", vm::clear)
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f)) {
+                        trip.name?.let { name ->
+                            Surface(shape = MaterialTheme.shapes.extraLarge, tonalElevation = 3.dp, shadowElevation = 2.dp) {
+                                Text(
+                                    name, style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
-                    Spacer(Modifier.weight(1f))
+                    Spacer(Modifier.width(8.dp))
                     MapButton(Icons.Filled.Bookmarks, "Saved", onSaved)
                     Spacer(Modifier.width(8.dp))
                     MapButton(Icons.Filled.Settings, "Settings", onSettings)
@@ -344,6 +399,7 @@ fun TripBuilderScreen(
                 Pin(Modifier)
             }
         }
+        editing?.let { edit -> FavouriteEditorFor(edit, vm, favourites) { editing = null } }
     }
 
     if (saveDialog) {
@@ -365,56 +421,39 @@ private fun MapButton(icon: androidx.compose.ui.graphics.vector.ImageVector, lab
     }
 }
 
+/** Where from, and when: one line, the time as a menu. */
 @Composable
 private fun StartAndTime(vm: BuilderViewModel, trip: Trip, onSearch: (PickTarget) -> Unit) {
     var picker by remember { mutableStateOf<String?>(null) }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { onSearch(PickTarget.Origin) }.padding(vertical = 4.dp),
+            Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable(onClickLabel = "Change the start") { onSearch(PickTarget.Origin) }.padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Icon(Icons.Filled.MyLocation, null, tint = MaterialTheme.colorScheme.primary)
-            Column(Modifier.weight(1f)) {
+            Icon(Icons.Filled.MyLocation, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 2.dp))
+            Column {
                 SectionLabel("From")
                 Text(
                     when (val o = trip.origin) {
                         Origin.CurrentLocation -> "Current location"
                         is Origin.Fixed -> o.place.label
                     },
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        val selected = when (trip.time) {
-            TimeConstraint.LeaveNow -> 0
-            is TimeConstraint.DepartAt -> 1
-            is TimeConstraint.ArriveBy -> 2
-        }
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            listOf("Leave now", "Depart at", "Arrive by").forEachIndexed { i, label ->
-                SegmentedButton(
-                    selected = selected == i,
-                    onClick = {
-                        when (i) {
-                            0 -> vm.setTime(TimeConstraint.LeaveNow)
-                            1 -> picker = "depart"
-                            2 -> picker = "arrive"
-                        }
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(i, 3),
-                ) {
-                    Text(
-                        when {
-                            i == 1 && trip.time is TimeConstraint.DepartAt -> "Depart ${Format.dayAndClock((trip.time as TimeConstraint.DepartAt).at)}"
-                            i == 2 && trip.time is TimeConstraint.ArriveBy -> "Arrive ${Format.dayAndClock((trip.time as TimeConstraint.ArriveBy).at)}"
-                            else -> label
-                        },
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+        MenuChip(
+            label = when (val t = trip.time) {
+                TimeConstraint.LeaveNow -> "Leave now"
+                is TimeConstraint.DepartAt -> "Leave ${Format.dayAndClock(t.at)}"
+                is TimeConstraint.ArriveBy -> "Arrive ${Format.dayAndClock(t.at)}"
+            },
+            selected = trip.time != TimeConstraint.LeaveNow,
+            icon = Icons.Filled.Schedule,
+            options = listOf(MenuOption("Leave now", "now"), MenuOption("Leave at…", "depart"), MenuOption("Arrive by…", "arrive")),
+            onPick = { if (it == "now") vm.setTime(TimeConstraint.LeaveNow) else picker = it },
+        )
     }
     picker?.let { kind ->
         TimeDialog(
@@ -425,6 +464,40 @@ private fun StartAndTime(vm: BuilderViewModel, trip: Trip, onSearch: (PickTarget
                 picker = null
             },
         )
+    }
+}
+
+/** Offers a clearly shorter order for the stops; once used, offers the old one back. */
+@Composable
+private fun OrderSuggestion(vm: BuilderViewModel, trip: Trip, here: LatLng?) {
+    var before by remember { mutableStateOf<List<Stop>?>(null) }
+    var used by remember { mutableStateOf<List<String>>(emptyList()) }
+    val ids = trip.stops.map { it.id }
+    val undo = before?.takeIf { used == ids }
+    val suggestion = remember(ids, trip.origin, here != null) { vm.shorterOrder() }
+    val (text, action) = when {
+        undo != null -> "Stops put in a shorter order" to "Undo"
+        suggestion != null -> "A different order is about ${(suggestion.saving * 100).toInt()}% shorter, still ending at ${trip.stops.last().place.label}" to "Use it"
+        else -> return
+    }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+        Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Route, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+            Text(
+                text, Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+            TextButton(onClick = {
+                if (undo != null) {
+                    before = null
+                    vm.edit { it.copy(stops = undo) }
+                } else if (suggestion != null) {
+                    before = trip.stops
+                    used = suggestion.stops.map { it.id }
+                    vm.edit { it.copy(stops = suggestion.stops) }
+                }
+            }) { Text(action) }
+        }
     }
 }
 
@@ -474,10 +547,51 @@ private fun TimeDialog(current: Instant?, onDismiss: () -> Unit, onPick: (Instan
     )
 }
 
-/** All legs one mode, or Fastest with its mode chips (spec §1 "Mode picker"). */
+/** How to travel: one mode for every leg, or Fastest with its mode chips (spec §1 "Mode picker"). */
 @Composable
 private fun TripModeBar(vm: BuilderViewModel, trip: Trip) {
     val mode = trip.defaultMode
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(18.dp)).padding(4.dp).selectableGroup(),
+        ) {
+            fixedModes.forEach { m ->
+                ModeTile(ModeUi.icon(m), ModeUi.shortLabel(m), mode is ModeChoice.Fixed && mode.mode == m, Modifier.weight(1f)) {
+                    if ((mode as? ModeChoice.Fixed)?.mode != m) vm.setDefaultMode(ModeChoice.Fixed(m))
+                }
+            }
+            ModeTile(Icons.Filled.Bolt, "Fastest", mode is ModeChoice.Fastest, Modifier.weight(1f)) {
+                if (mode !is ModeChoice.Fastest) vm.setDefaultMode(ModeChoice.Fastest(vm.fastestDefaults()))
+            }
+        }
+        if (mode is ModeChoice.Fastest) {
+            FastestChips(mode.options) { vm.setDefaultMode(ModeChoice.Fastest(it)) }
+        }
+        if (mode is ModeChoice.Fixed && mode.mode == TravelMode.TRANSIT) {
+            VehicleChips(mode.transit) { vm.setDefaultMode(mode.copy(transit = it)) }
+        }
+    }
+}
+
+@Composable
+private fun ModeTile(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val content = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp))
+            .background(if (selected) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Icon(icon, null, tint = content, modifier = Modifier.size(22.dp))
+        Text(label, color = content, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+    }
+}
+
+/** What happens at every stop, unless a stop says otherwise. */
+@Composable
+private fun AtEachStop(vm: BuilderViewModel, trip: Trip) {
     var askStay by remember { mutableStateOf(false) }
     if (askStay) {
         StayPrompt(
@@ -487,45 +601,25 @@ private fun TripModeBar(vm: BuilderViewModel, trip: Trip) {
             onPick = { d -> askStay = false; vm.edit { it.copy(defaultContinuation = Continuation.Manual, defaultStay = d) } },
         )
     }
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionLabel("How (all legs)")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                fixedModes.forEach { m ->
-                    FilterChip(
-                        selected = mode is ModeChoice.Fixed && mode.mode == m,
-                        onClick = { vm.setDefaultMode(ModeChoice.Fixed(m)) },
-                        label = { Text(ModeUi.label(m)) },
-                        leadingIcon = { Icon(ModeUi.icon(m), null, Modifier.size(18.dp)) },
-                    )
-                }
-                FilterChip(
-                    selected = mode is ModeChoice.Fastest,
-                    onClick = { vm.setDefaultMode(ModeChoice.Fastest(vm.fastestDefaults())) },
-                    label = { Text("Fastest") },
-                )
-            }
-            if (mode is ModeChoice.Fastest) {
-                FastestChips(mode.options) { vm.setDefaultMode(ModeChoice.Fastest(it)) }
-            }
-            if (mode is ModeChoice.Fixed && mode.mode == TravelMode.TRANSIT) {
-                VehicleChips(mode.transit) { vm.setDefaultMode(mode.copy(transit = it)) }
-            }
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("At each stop", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                SingleChoiceSegmentedButtonRow {
-                    listOf(Continuation.Auto to "Auto", Continuation.Manual to "Manual").forEachIndexed { i, (c, label) ->
-                        SegmentedButton(
-                            selected = trip.defaultContinuation == c,
-                            onClick = {
-                                if (c == Continuation.Manual && trip.defaultContinuation != Continuation.Manual) askStay = true
-                                else vm.edit { it.copy(defaultContinuation = c) }
-                            },
-                            shape = SegmentedButtonDefaults.itemShape(i, 2),
-                        ) { Text(label) }
-                    }
-                }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("At each stop", style = MaterialTheme.typography.bodyLarge)
+            Text(
+                if (trip.defaultContinuation == Continuation.Auto) "The next leg starts by itself after your stay" else "Waits until you tap Start next leg",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        SingleChoiceSegmentedButtonRow {
+            listOf(Continuation.Auto to "Auto", Continuation.Manual to "Manual").forEachIndexed { i, (c, label) ->
+                SegmentedButton(
+                    selected = trip.defaultContinuation == c,
+                    onClick = {
+                        if (c == Continuation.Manual && trip.defaultContinuation != Continuation.Manual) askStay = true
+                        else vm.edit { it.copy(defaultContinuation = c) }
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    icon = {},
+                ) { Text(label) }
             }
         }
     }
@@ -564,6 +658,8 @@ private fun VehicleChips(selected: Set<TransitVehicle>, onChange: (Set<TransitVe
 private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, leg: Leg?, onSearch: (PickTarget) -> Unit) {
     val isLast = index == trip.stops.lastIndex
     var menu by remember { mutableStateOf(false) }
+    // Options that are set always show; the rest unfold.
+    var options by rememberSaveable(stop.id) { mutableStateOf(false) }
     var askStay by remember { mutableStateOf(false) }
     if (askStay) {
         StayPrompt(
@@ -578,7 +674,7 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StopBadge(index + 1)
-                Column(Modifier.weight(1f).clickable { onSearch(PickTarget.ReplaceStop(stop.id)) }) {
+                Column(Modifier.weight(1f).clickable(onClickLabel = "Change place") { onSearch(PickTarget.ReplaceStop(stop.id)) }) {
                     Text(stop.place.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     stop.place.address?.let {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -605,7 +701,7 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
                 TransitOptions(leg) { route -> vm.updateStop(stop.id) { it.copy(transitRoute = route) } }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                MenuChip(
+                if (trip.stops.size > 1 && (options || stop.modeToHere != null)) MenuChip(
                     label = "To here: ${modeChoiceLabel(stop.modeToHere)}",
                     selected = stop.modeToHere != null,
                     icon = modeChoiceIcon(stop.modeToHere),
@@ -616,7 +712,7 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
                 )
                 if (!isLast) {
                     val c = trip.continuationAt(stop)
-                    FilterChip(
+                    if (options || stop.continuation != null) FilterChip(
                         selected = c == Continuation.Manual,
                         onClick = {
                             if (c == Continuation.Manual) vm.setContinuation(stop.id, Continuation.Auto) else askStay = true
@@ -624,19 +720,19 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
                         label = { Text(if (c == Continuation.Manual) "Manual" else "Auto") },
                     )
                     val stay = trip.stayAt(stop)
-                    MenuChip(
-                        label = if (stay == Duration.ZERO) "No stop" else "Stay ${Format.duration(stay)}",
+                    if (options || stay > Duration.ZERO) MenuChip(
+                        label = if (stay == Duration.ZERO) "No stay" else "Stay ${Format.duration(stay)}",
                         selected = stop.stay != null,
                         icon = Icons.Filled.Schedule,
                         options = listOf(Duration.ZERO, 5.minutes, 15.minutes, 30.minutes, 60.minutes, 120.minutes).map {
-                            MenuOption(if (it == Duration.ZERO) "Drive straight through" else Format.duration(it), it)
+                            MenuOption(if (it == Duration.ZERO) "Straight on" else Format.duration(it), it)
                         },
                         onPick = { d -> vm.updateStop(stop.id) { it.copy(stay = d) } },
                     )
                 }
                 val mode = trip.modeTo(stop)
                 val drives = (mode as? ModeChoice.Fixed)?.mode == TravelMode.DRIVE || (mode as? ModeChoice.Fastest)?.options?.drive == true
-                if (drives) {
+                if (drives && (options || stop.arrivalPoint != null)) {
                     FilterChip(
                         selected = stop.arrivalPoint != null,
                         onClick = {
@@ -648,12 +744,15 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
                     )
                 }
                 val cycles = (mode as? ModeChoice.Fixed)?.mode == TravelMode.CYCLE || (mode as? ModeChoice.Fastest)?.options?.cycle == true
-                if (!isLast && (drives || cycles)) {
+                if (!isLast && (drives || cycles) && (options || stop.leaveVehicle)) {
                     FilterChip(
                         selected = stop.leaveVehicle,
                         onClick = { vm.updateStop(stop.id) { it.copy(leaveVehicle = !it.leaveVehicle) } },
                         label = { Text(if (drives) "Park here" else "Lock bike here") },
                     )
+                }
+                if (drives || !isLast || trip.stops.size > 1) {
+                    TextButton(onClick = { options = !options }) { Text(if (options) "Fewer options" else "Options") }
                 }
             }
         }
@@ -664,7 +763,7 @@ private fun StopCard(vm: BuilderViewModel, trip: Trip, stop: Stop, index: Int, l
 private fun LegLine(leg: Leg, vm: BuilderViewModel, index: Int) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(ModeUi.icon(leg.mode), null, tint = ModeUi.color(leg.mode), modifier = Modifier.size(18.dp))
+            Icon(ModeUi.icon(leg.mode), null, tint = ModeUi.tint(leg.mode), modifier = Modifier.size(18.dp))
             Text(
                 buildString {
                     if (leg.chosenByFastest) append("Fastest: ")
@@ -691,50 +790,73 @@ private fun LegLine(leg: Leg, vm: BuilderViewModel, index: Int) {
     }
 }
 
+/** The trip in a line, how long and when, with Start. Stays put while a new plan is worked out. */
 @Composable
 private fun SummaryBar(state: PlanState, trip: Trip, onTimeline: () -> Unit, onStart: () -> Unit, onRetry: () -> Unit) {
-    Surface(color = androidx.compose.ui.graphics.Color.Transparent) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            when (state) {
-                PlanState.Empty -> Text("Add the places you want to go, in your order.", style = MaterialTheme.typography.bodyMedium)
-                PlanState.Planning -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    Text("Planning ${trip.stops.size} stop${if (trip.stops.size == 1) "" else "s"}…")
+    val p = state.shown
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        when {
+            state is PlanState.Failed -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Icon(if (state.connection) Icons.Filled.CloudOff else Icons.Filled.WarningAmber, null, tint = MaterialTheme.colorScheme.error)
+                Column(Modifier.weight(1f)) {
+                    Text(state.message, style = MaterialTheme.typography.bodyMedium)
+                    if (state.connection) {
+                        Text("Tries again by itself when you're back online.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                is PlanState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(state.message, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    IconButton(onClick = onRetry) { Icon(Icons.Filled.Refresh, "Try again") }
-                }
-                is PlanState.Ready -> {
-                    val p = state.plan
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Column(Modifier.weight(1f)) {
+                FilledTonalButton(onClick = onRetry) { Text("Try again") }
+            }
+            p != null -> {
+                val stops = "${p.legs.size} stop${if (p.legs.size == 1) "" else "s"}"
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f).alpha(if (state is PlanState.Planning) 0.5f else 1f)) {
+                        Text(
+                            Format.duration(p.arriveAt - p.departAt),
+                            style = MaterialTheme.typography.headlineMedium.merge(Numbers), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                            color = NavColors.eta(), maxLines = 1,
+                        )
+                        Text(
+                            "${Format.clock(p.departAt)} → ${Format.clock(p.arriveAt)}" + if (p.legs.size > 1) " · $stops" else "",
+                            style = MaterialTheme.typography.bodyMedium.merge(Numbers), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                        )
+                        p.arriveBySlack?.let { slack ->
                             Text(
-                                "${Format.clock(p.departAt)} → ${Format.clock(p.arriveAt)}",
-                                style = MaterialTheme.typography.headlineSmall.merge(Numbers),
-                            )
-                            Text(
-                                "${Format.duration(p.arriveAt - p.departAt)} · ${p.legs.size} stop${if (p.legs.size == 1) "" else "s"}" +
-                                    (p.arriveBySlack?.let { s -> if (s.isNegative()) " · ${Format.duration(-s)} late" else " · leave by ${Format.clock(p.latestDeparture!!)}" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium.merge(Numbers),
-                                color = if (p.arriveBySlack?.isNegative() == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                if (slack.isNegative()) "${Format.duration(-slack)} late" else "Leave by ${Format.clock(p.latestDeparture!!)}",
+                                style = MaterialTheme.typography.labelLarge.merge(Numbers),
+                                color = if (slack.isNegative()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                             )
                         }
                     }
-                    p.allWarnings.filterNot { ModeUi.isInfo(it) }.distinct().forEach { WarningLine(it) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(onClick = onTimeline, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Timeline, null); Spacer(Modifier.width(6.dp)); Text("Timeline")
-                        }
-                        Button(onClick = onStart, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Navigation, null); Spacer(Modifier.width(6.dp)); Text("Start")
-                        }
+                    FilledTonalIconButton(onClick = onTimeline, modifier = Modifier.size(52.dp)) { Icon(Icons.Filled.Timeline, "Timeline") }
+                    Button(onClick = onStart, enabled = state is PlanState.Ready, modifier = Modifier.height(52.dp)) {
+                        Icon(Icons.Filled.Navigation, null); Spacer(Modifier.width(6.dp)); Text("Start", style = MaterialTheme.typography.titleMedium)
                     }
                 }
+                // Always takes its space, so nothing moves while planning.
+                if (state is PlanState.Planning) LinearProgressIndicator(Modifier.fillMaxWidth().height(3.dp)) else Spacer(Modifier.height(3.dp))
+                p.allWarnings.filterNot { ModeUi.isInfo(it) }.forEach { WarningLine(it) }
+            }
+            else -> Row(Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                Text(if (trip.stops.size == 1) "Finding the way to ${trip.stops.first().place.label}…" else "Planning ${trip.stops.size} stops…", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
 }
+
+/** For a few seconds after closing a trip. */
+@Composable
+internal fun UndoBar(text: String, onUndo: () -> Unit) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
+        Row(Modifier.padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(text, Modifier.weight(1f), color = MaterialTheme.colorScheme.inverseOnSurface, style = MaterialTheme.typography.bodyMedium)
+            TextButton(onClick = onUndo) { Text("Undo", color = MaterialTheme.colorScheme.inversePrimary) }
+        }
+    }
+}
+
+private val SHEET_HANDLE = 24.dp
+private const val UNDO_MS = 8_000L
 
 fun openUri(context: android.content.Context, uri: String) {
     runCatching {

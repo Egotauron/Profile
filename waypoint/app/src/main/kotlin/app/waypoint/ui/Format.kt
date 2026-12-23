@@ -17,6 +17,7 @@ import app.waypoint.trip.Segment
 import app.waypoint.trip.TransitVehicle
 import app.waypoint.trip.TravelMode
 import app.waypoint.trip.Warning
+import app.waypoint.trip.isServiceUnreachable
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -67,12 +68,20 @@ object ModeUi {
         TravelMode.TRANSIT -> "Transit"
     }
 
+    /** One word that fits a fifth of the screen. */
+    fun shortLabel(mode: TravelMode): String = if (mode == TravelMode.CYCLE) "Cycle" else label(mode)
+
     fun icon(mode: TravelMode): ImageVector = when (mode) {
         TravelMode.DRIVE -> Icons.Filled.DirectionsCar
         TravelMode.WALK -> Icons.AutoMirrored.Filled.DirectionsWalk
         TravelMode.CYCLE -> Icons.AutoMirrored.Filled.DirectionsBike
         TravelMode.TRANSIT -> Icons.Filled.DirectionsTransit
     }
+
+    /** [color] for icons and text, lighter on dark surfaces so it stays readable. */
+    @androidx.compose.runtime.Composable
+    fun tint(mode: TravelMode): Color =
+        if (NavColors.isDark()) androidx.compose.ui.graphics.lerp(color(mode), Color.White, 0.45f) else color(mode)
 
     fun color(mode: TravelMode): Color = when (mode) {
         TravelMode.DRIVE -> Palette.Drive
@@ -116,6 +125,7 @@ object ModeUi {
         Warning.VEHICLE_LEFT_BEHIND -> "Your vehicle stays behind at a stop the trip doesn't return to"
         Warning.LATE_FOR_ARRIVE_BY -> "You'll arrive after your Arrive-by time"
         Warning.NO_TRANSIT_MATCH -> "No transit with the allowed vehicles; walking shown instead"
+        Warning.TRANSIT_UNREACHABLE -> "Couldn't reach the timetable service; walking shown for now"
         Warning.NO_LIVE_TRAFFIC -> "ETA without live traffic"
         Warning.CHARGE_ZONE_NOT_AVOIDED -> "This routing server can't avoid the zone; add a Stadia key in Settings"
         Warning.ULEZ -> "Drives in the ULEZ: your car doesn't meet the standards, so a daily charge applies"
@@ -123,4 +133,18 @@ object ModeUi {
 
     /** Info-only warnings are shown quietly. */
     fun isInfo(w: Warning) = w == Warning.NO_LIVE_TRAFFIC
+}
+
+/**
+ * What went wrong, for people: a connection problem reads as one, not as the server's name and an
+ * error code. Anything else keeps its own words.
+ */
+fun Throwable.friendlyMessage(): String {
+    val causes = generateSequence(this) { it.cause }.take(8).toList()
+    return when {
+        causes.any { it is java.io.InterruptedIOException } -> "The map service is taking too long to answer."
+        causes.any { it is java.io.IOException } -> "No internet connection."
+        isServiceUnreachable() -> "The map service is busy right now."
+        else -> message ?: "Something went wrong."
+    }
 }

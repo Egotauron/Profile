@@ -1,5 +1,9 @@
 package app.waypoint
 
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import app.waypoint.ui.ResumeTripDialog
+import app.waypoint.session.hasPreciseLocation
 import android.Manifest
 import android.os.Build
 import android.os.Bundle
@@ -77,19 +81,50 @@ class MainActivity : ComponentActivity() {
                 // Start needs location (and, on Android 13+, notifications for the trip card).
                 val startPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
                     val plan = (vm.plan.value as? PlanState.Ready)?.plan
-                    if (hasLocationPermission() && plan != null) {
+                    if (hasPreciseLocation() && plan != null) {
                         session.start(plan)
-                        nav.navigate("navigate")
+                        nav.navigate("navigate") { launchSingleTop = true }
                     } else if (result.isNotEmpty()) {
-                        Toast.makeText(this, "Navigation needs location access", Toast.LENGTH_LONG).show()
+                        // "Approximate" can be a kilometre out: turn-by-turn would be nonsense.
+                        val text = if (hasLocationPermission()) "Navigation needs your precise location: allow it in Waypoint's permissions" else "Navigation needs location access"
+                        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
                     }
+                }
+                fun toBuilder() {
+                    if (!nav.popBackStack("builder", inclusive = false)) nav.navigate("builder") { popUpTo(0) }
                 }
                 fun startTrip() {
                     val perms = buildList {
+                        // Asked together: Android 12 ignores a request for precise location alone.
                         add(Manifest.permission.ACCESS_FINE_LOCATION)
+                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) add(Manifest.permission.POST_NOTIFICATIONS)
                     }
                     startPermissions.launch(perms.toTypedArray())
+                }
+
+                // A trip started elsewhere (the car screen) shows here too.
+                LaunchedEffect(Unit) {
+                    session.state.map { it.active }.distinctUntilChanged().collect { active ->
+                        if (active && nav.currentDestination?.route !in setOf("navigate", "live-timeline")) nav.navigate("navigate") { launchSingleTop = true }
+                    }
+                }
+
+                // A trip was under way when Android closed the app: carry on, or not.
+                val unfinished by session.resumable.collectAsState()
+                unfinished?.let { saved ->
+                    ResumeTripDialog(
+                        saved,
+                        onResume = {
+                            if (hasPreciseLocation()) {
+                                session.resume()
+                                nav.navigate("navigate") { launchSingleTop = true }
+                            } else {
+                                askLocation.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+                            }
+                        },
+                        onEnd = session::dismissResumable,
+                    )
                 }
 
                 Surface(Modifier.fillMaxSize()) {
@@ -116,11 +151,9 @@ class MainActivity : ComponentActivity() {
                                 music = graph.music,
                                 dark = dark,
                                 onTimeline = { nav.navigate("live-timeline") },
-                                onExit = {
-                                    if (!nav.popBackStack("builder", inclusive = false)) {
-                                        nav.navigate("builder") { popUpTo(0) }
-                                    }
-                                },
+                                onExit = ::toBuilder,
+                                // Arrived: back to the empty map, not to the route just driven.
+                                onFinished = { vm.finished(); toBuilder() },
                             )
                         }
                         composable("live-timeline") {

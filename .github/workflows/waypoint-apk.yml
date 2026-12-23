@@ -63,7 +63,7 @@ jobs:
           STADIA_API_KEY: ${{ secrets.STADIA_API_KEY }}
           TFL_APP_KEY: ${{ secrets.TFL_APP_KEY }}
         run: >
-          ./gradlew --no-daemon :trip:test :providers:test :app:assemblePersonalRelease :app:bundlePlayRelease
+          ./gradlew --no-daemon :trip:test :providers:test :app:testPersonalDebugUnitTest :app:lintPersonalDebug :app:assemblePersonalRelease :app:bundlePlayRelease
           -Pwaypoint.versionCode=$((200 + ${{ github.run_number }}))
           -Pwaypoint.versionName=$VERSION_NAME
 

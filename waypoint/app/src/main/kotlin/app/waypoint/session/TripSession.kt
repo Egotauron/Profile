@@ -3,10 +3,13 @@ package app.waypoint.session
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
+import android.location.LocationManager
 import android.os.SystemClock
+import android.util.Log
 import androidx.car.app.connection.CarConnection
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.core.location.LocationManagerCompat
 import app.waypoint.AppGraph
 import app.waypoint.R
 import app.waypoint.WaypointApp
@@ -25,6 +28,9 @@ import app.waypoint.trip.TransitVehicle
 import app.waypoint.trip.TravelMode
 import app.waypoint.trip.TripPhase
 import app.waypoint.trip.TripRuntime
+import app.waypoint.trip.TripSnapshot
+import app.waypoint.trip.runCatchingUnlessCancelled
+import app.waypoint.ui.friendlyMessage
 import app.waypoint.trip.VehicleState
 import com.stadiamaps.ferrostar.core.AndroidTtsObserver
 import com.stadiamaps.ferrostar.core.CustomRouteProvider
@@ -40,6 +46,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,6 +67,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.ferrostar.CourseFiltering
 import uniffi.ferrostar.CourseOverGround
@@ -85,9 +93,11 @@ sealed interface SegmentUi {
     data class Guiding(val mode: TravelMode, val destination: String) : SegmentUi
     data class TransitWait(val ride: Segment.TransitRide, val arrivals: List<TflClient.Arrival>) : SegmentUi
     data class TransitRide(val ride: Segment.TransitRide, val getOffNext: Boolean) : SegmentUi
+    /** This part couldn't start (usually no connection); it's tried again by itself, or now. */
+    data class Stuck(val text: String) : SegmentUi
 }
 
-enum class UserAction { ON_BOARD, OFF_VEHICLE }
+enum class UserAction { ON_BOARD, OFF_VEHICLE, RETRY }
 
 /** What the trip cards can ask of the running trip (the session in the app, a stub in previews). */
 interface TripControls {
@@ -106,6 +116,7 @@ data class SessionState(
     val message: String? = null,
     val userLocation: LatLng? = null,
     val carConnected: Boolean = false,
+    val gps: GpsStatus = GpsStatus.OK,
 ) {
     val active: Boolean get() = plan != null && phase !is TripPhase.Finished && phase != TripPhase.NotStarted
     val stopCount: Int get() = plan?.legs?.size ?: 0
@@ -128,7 +139,14 @@ data class SessionState(
  * screen are both views of this object, kept alive by [TripSessionService].
  */
 class TripSession(private val app: Application, private val graph: AppGraph) : TripControls {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // An unexpected failure in the background shows as a message; it mustn't end the trip.
+    private val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Main.immediate +
+            CoroutineExceptionHandler { _, e ->
+                Log.e("TripSession", "background work failed", e)
+                show("Something went wrong: ${e.message ?: e.javaClass.simpleName}")
+            },
+    )
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
@@ -160,6 +178,16 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     private var trackJob: Job? = null
     private val actions = Channel<UserAction>(Channel.CONFLATED)
     private var lastProgressAt: Instant = Instant.DISTANT_PAST
+    private var gpsJob: Job? = null
+    private var lastFixAt = 0L
+    /** After a missed ride: not checked again before this, so a stop with no later service isn't asked non-stop. */
+    private var nextMissedCheck: Instant = Instant.DISTANT_PAST
+
+    private val store = TripStore(app.noBackupFilesDir)
+    private val _resumable = MutableStateFlow<TripSnapshot?>(null)
+
+    /** A trip that was running when Android closed the app, to offer to carry on. */
+    val resumable: StateFlow<TripSnapshot?> = _resumable.asStateFlow()
 
     init {
         CarConnection(app).type.observeForever { type ->
@@ -167,6 +195,11 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
             val was = _state.value.carConnected
             _state.update { it.copy(carConnected = connected) }
             if (connected != was) onCarConnectionChanged(connected)
+        }
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { store.load() } ?: return@launch
+            if (runtime != null) return@launch // a new trip already started
+            if (saved.resumable(now())) _resumable.value = saved else withContext(Dispatchers.IO) { store.clear() }
         }
         scope.launch {
             graph.settings.settings.collect { s ->
@@ -181,14 +214,78 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     fun start(plan: Plan) {
         endTrip(silently = true)
         val rt = TripRuntime(plan)
-        runtime = rt
-        _state.value = SessionState(plan = plan, carConnected = _state.value.carConnected)
-        ContextCompat.startForegroundService(app, Intent(app, TripSessionService::class.java))
-        trackJob = scope.launch {
-            location.locationUpdates(2_000).collect { loc -> _state.update { it.copy(userLocation = loc.toLatLng()) } }
-        }
+        begin(rt, plan)
         handle(rt.start(now()))
-        scope.launch { runCatching { graph.music.onTripStart() } }
+        scope.launch { runCatchingUnlessCancelled { graph.music.onTripStart() } }
+    }
+
+    /** Carries on the trip that was running when the app was closed ([resumable]). */
+    fun resume() {
+        val saved = _resumable.value ?: return
+        endTrip(silently = true)
+        val rt = TripRuntime.restore(saved, now())
+        begin(rt, saved.plan)
+        publish()
+        when (val p = rt.phase) {
+            is TripPhase.OnLeg -> beginLeg(p.legIndex, fromSegment = saved.segmentIndex, resumed = true)
+            is TripPhase.AtStop -> onArrival(p.stopIndex, announce = false)
+            else -> endTrip()
+        }
+    }
+
+    fun dismissResumable() {
+        _resumable.value = null
+        persist(null)
+    }
+
+    /** What every running trip needs: the service that keeps it alive, and your position. */
+    private fun begin(rt: TripRuntime, plan: Plan) {
+        _resumable.value = null
+        runtime = rt
+        nextMissedCheck = Instant.DISTANT_PAST
+        _state.value = SessionState(plan = plan, carConnected = _state.value.carConnected)
+        // Without location there's nothing to keep alive (the service would have to stop at once,
+        // which Android treats as a crash).
+        if (app.hasLocationPermission()) {
+            runCatching { ContextCompat.startForegroundService(app, Intent(app, TripSessionService::class.java)) }
+                .onFailure { Log.e("TripSession", "couldn't start the trip service", it) }
+        }
+        lastFixAt = SystemClock.elapsedRealtime()
+        trackJob = scope.launch {
+            location.locationUpdates(2_000).collect { loc ->
+                lastFixAt = SystemClock.elapsedRealtime()
+                _state.update { it.copy(userLocation = loc.toLatLng()) }
+            }
+        }
+        gpsJob = scope.launch {
+            val lm = app.getSystemService(LocationManager::class.java)
+            while (isActive) {
+                val gps = GpsStatus.of(
+                    guiding = _state.value.segment is SegmentUi.Guiding,
+                    simulated = location.simulate,
+                    locationOn = LocationManagerCompat.isLocationEnabled(lm),
+                    sinceFixMs = SystemClock.elapsedRealtime() - lastFixAt,
+                )
+                if (gps != _state.value.gps) _state.update { it.copy(gps = gps) }
+                delay(2_000)
+            }
+        }
+    }
+
+    private var persistJob: Job? = null
+
+    /** Writes the running trip (null: none) off the main thread, in order. */
+    private fun persist(snapshot: TripSnapshot?) {
+        val previous = persistJob
+        persistJob = scope.launch(Dispatchers.IO) {
+            previous?.join()
+            if (snapshot != null) store.save(snapshot) else store.clear()
+        }
+    }
+
+    private fun persistRunning() {
+        val rt = runtime ?: return
+        persist(TripSnapshot(rt.plan, rt.phase, _state.value.segmentIndex, now()))
     }
 
     override fun startNextLeg() {
@@ -214,7 +311,9 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         legJob?.cancel()
         tickJob?.cancel()
         trackJob?.cancel()
+        gpsJob?.cancel()
         engine.stop()
+        if (runtime != null) persist(null)
         runtime?.end(now())
         runtime = null
         if (!silently) _state.update { SessionState(carConnected = it.carConnected) }
@@ -239,14 +338,20 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
 
     private fun publish() {
         val rt = runtime ?: return
+        val before = _state.value
         _state.update { it.copy(plan = rt.plan, phase = rt.phase) }
+        if (rt.phase is TripPhase.Finished) persist(null)
+        else if (before.plan !== rt.plan || before.phase != rt.phase) persistRunning()
     }
 
-    private suspend fun retime(fromLeg: Int, departAt: Instant) {
+    private suspend fun retime(fromLeg: Int, departAt: Instant, position: LatLng? = null) {
         val rt = runtime ?: return
-        val updated = runCatching { graph.planner().retime(rt.plan, fromLeg, departAt, now()) }
-            .getOrElse { return show("Couldn't update the timetable: ${it.message}") }
-        if (runtime !== rt) return
+        val planned = rt.plan
+        val updated = runCatchingUnlessCancelled { graph.planner().retime(planned, fromLeg, departAt, now(), position) }
+            .getOrElse { return show("Couldn't update the timetable. ${it.friendlyMessage()}") }
+        // The trip moved on while this was being worked out (ended, skipped a stop, a later leg
+        // started): its answer no longer fits.
+        if (runtime !== rt || rt.plan !== planned || (rt.currentLegIndex ?: -1) > fromLeg) return
         val current = _state.value
         rt.replacePlan(updated)
         publish()
@@ -262,10 +367,13 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     private suspend fun skip(atStop: Int, skippedId: String) {
         val rt = runtime ?: return
         val here = _state.value.userLocation ?: rt.plan.trip.stops[atStop].place.latLng
-        val updated = runCatching {
-            graph.planner().replanFrom(rt.plan, atStop, here, now(), skippedId, vehicleStateAt(rt.plan, atStop))
-        }.getOrElse { return show("Couldn't skip the stop: ${it.message}") }
-        if (runtime !== rt) return
+        val planned = rt.plan
+        show("Skipping ${planned.trip.stops.firstOrNull { it.id == skippedId }?.place?.label ?: "the next stop"}…")
+        val updated = runCatchingUnlessCancelled {
+            graph.planner().replanFrom(planned, atStop, here, now(), skippedId, vehicleStateAt(planned, atStop))
+        }.getOrElse { return show("Couldn't skip the stop. ${it.friendlyMessage()}") }
+        // You set off, or skipped again, in the meantime: this answer no longer fits.
+        if (runtime !== rt || rt.plan !== planned || (rt.phase as? TripPhase.AtStop)?.stopIndex != atStop) return
         rt.replacePlan(updated)
         publish()
         if (updated.legs.size == atStop + 1) finish() else show("Skipped. Next: ${updated.trip.stops[atStop + 1].place.label}")
@@ -288,7 +396,9 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     private fun finish() {
         legJob?.cancel()
         tickJob?.cancel()
+        gpsJob?.cancel()
         engine.stop()
+        persist(null)
         val last = runtime?.plan?.trip?.stops?.lastOrNull()?.place?.label
         speak("You've arrived${last?.let { " at $it" } ?: ""}. Trip complete.")
         publish()
@@ -298,14 +408,16 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
 
     // ---- Arrival and continuation (§4.2) --------------------------------------------------------
 
-    private fun onArrival(stopIndex: Int) {
+    private fun onArrival(stopIndex: Int, announce: Boolean = true) {
         val rt = runtime ?: return
         engine.stop()
         _state.update { it.copy(segment = SegmentUi.Idle) }
         val stop = rt.plan.trip.stops[stopIndex]
         val next = rt.plan.trip.stops.getOrNull(stopIndex + 1)
         val wait = (rt.phase as? TripPhase.AtStop)?.wait
-        if (wait is StopWait.Countdown && graph.settings.current.speakCountdowns && next != null) {
+        if (!announce) {
+            // Carried on after a restart: you've been told already.
+        } else if (wait is StopWait.Countdown && graph.settings.current.speakCountdowns && next != null) {
             val mins = ((wait.until - now()).inWholeSeconds + 30) / 60
             speak("Arrived at ${stop.place.label}. Continuing to ${next.place.label} in $mins minute${if (mins == 1L) "" else "s"}.")
         } else {
@@ -341,32 +453,55 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
 
     // ---- Legs -----------------------------------------------------------------------------------
 
-    private fun beginLeg(index: Int) {
+    private fun beginLeg(index: Int, fromSegment: Int = 0, resumed: Boolean = false) {
         legJob?.cancel()
         tickJob?.cancel()
-        _state.update { it.copy(segmentIndex = 0, countdownLeft = null) }
+        _state.update { it.copy(segmentIndex = fromSegment, countdownLeft = null, segment = SegmentUi.Idle) }
         legJob = scope.launch {
-            try {
-                runLeg(index)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                show(e.message ?: "Something went wrong on this leg")
+            var from = fromSegment
+            var fresh = resumed
+            var attempt = 0
+            while (true) {
+                try {
+                    runLeg(index, from, fresh) { attempt = 0 }
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Usually no connection. Stay on this part and try again: by itself in a
+                    // while, or as soon as you ask.
+                    Log.w("TripSession", "leg $index failed", e)
+                    engine.stop()
+                    from = _state.value.segmentIndex
+                    fresh = true
+                    _state.update { it.copy(segment = SegmentUi.Stuck(e.friendlyMessage())) }
+                    drainActions()
+                    withTimeoutOrNull(legRetryDelayMs(attempt++)) {
+                        while (actions.receive() != UserAction.RETRY) Unit
+                    }
+                }
             }
         }
     }
 
-    private suspend fun runLeg(index: Int) {
+    /**
+     * Runs a leg from segment [first]. [fresh]: the trip was interrupted, so the first part gets a
+     * new route from where you are now rather than from where it once began. [onUnderway] is told
+     * when a part gets going.
+     */
+    private suspend fun runLeg(index: Int, first: Int, fresh: Boolean, onUnderway: () -> Unit) {
         val rt = runtime ?: return
-        var k = 0
+        var k = first
         while (true) {
             val leg = rt.plan.legs[index]
             val seg = leg.segments.getOrNull(k) ?: break
             _state.update { it.copy(segmentIndex = k) }
+            persistRunning()
+            val again = fresh && k == first
             when (seg) {
-                is Segment.Drive -> guide(seg.route, TravelMode.DRIVE, index)
-                is Segment.Cycle -> guide(seg.route, TravelMode.CYCLE, index)
-                is Segment.Walk -> guide(seg.route ?: walkRoute(seg.to), TravelMode.WALK, index)
+                is Segment.Drive -> guide(if (again) fromHere(seg.route, TravelMode.DRIVE) else seg.route, TravelMode.DRIVE, index, onUnderway)
+                is Segment.Cycle -> guide(if (again) fromHere(seg.route, TravelMode.CYCLE) else seg.route, TravelMode.CYCLE, index, onUnderway)
+                is Segment.Walk -> guide(seg.route?.let { if (again) fromHere(it, TravelMode.WALK) else it } ?: walkRoute(seg.to), TravelMode.WALK, index, onUnderway)
                 is Segment.Park -> Unit
                 is Segment.TransitRide -> if (!ride(seg, index)) return // missed: the leg restarts after re-planning
             }
@@ -374,6 +509,17 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         }
         engine.stop()
         handle(rt.onArrived(now()))
+    }
+
+    /** [route] planned again from where you are; as it was if that isn't possible right now. */
+    private suspend fun fromHere(route: NavRoute, mode: TravelMode): NavRoute {
+        _state.update { it.copy(segment = SegmentUi.Preparing("Picking up your route…")) }
+        val here = _state.value.userLocation ?: withTimeoutOrNull(10_000) { _state.first { it.userLocation != null }.userLocation } ?: return route
+        val end = route.geometry.last()
+        if (Geo.distanceMeters(here, route.geometry.first()) < FerrostarNavigationEngine.ARRIVAL_RADIUS_M) return route
+        return runCatchingUnlessCancelled {
+            graph.routes().route(RouteRequest(mode, listOf(here, end), graph.settings.current.plannerSettings().routeOptions)).legs.single()
+        }.getOrDefault(route)
     }
 
     private suspend fun walkRoute(to: LatLng): NavRoute {
@@ -386,11 +532,14 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     }
 
     /** Turn-by-turn along exactly the route that was previewed (§2.2). */
-    private suspend fun guide(route: NavRoute, mode: TravelMode, legIndex: Int) {
+    private suspend fun guide(route: NavRoute, mode: TravelMode, legIndex: Int, onUnderway: () -> Unit) {
         val destination = runtime?.plan?.trip?.stops?.getOrNull(legIndex)?.place?.label ?: ""
         navigationViewModel.setDestination(destination)
         _state.update { it.copy(segment = SegmentUi.Guiding(mode, destination)) }
-        engine.guide(route, destination) { p -> reportProgress(legIndex, p.durationRemaining) }
+        engine.guide(route, destination) { p ->
+            onUnderway()
+            reportProgress(legIndex, p.durationRemaining)
+        }
     }
 
     /**
@@ -430,7 +579,7 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
             if (!boarded) {
                 if (tfl != null && System.currentTimeMillis() - lastArrivals > 30_000) {
                     lastArrivals = System.currentTimeMillis()
-                    val arrivals = runCatching { tfl.arrivals(seg.board.id!!, seg.line).take(3) }.getOrDefault(emptyList())
+                    val arrivals = runCatchingUnlessCancelled { tfl.arrivals(seg.board.id!!, seg.line).take(3) }.getOrDefault(emptyList())
                     _state.update { s -> if (s.segment is SegmentUi.TransitWait) s.copy(segment = SegmentUi.TransitWait(seg, arrivals)) else s }
                     // The first of your line due no earlier than a minute before the timetable.
                     arrivals.firstOrNull { it.expected >= seg.departAt - 1.minutes }?.let { delay = (it.expected - seg.departAt).coerceAtLeast(Duration.ZERO) }
@@ -442,13 +591,20 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
                     boarded = true
                     delay = (now - seg.departAt).coerceAtLeast(Duration.ZERO)
                     _state.update { it.copy(segment = SegmentUi.TransitRide(seg, getOffNext = false)) }
-                } else if (here != null && !location.simulate && now > seg.departAt + 4.minutes &&
+                } else if (here != null && !location.simulate && now > seg.departAt + 4.minutes && now >= nextMissedCheck &&
                     Geo.distanceMeters(here, seg.board.latLng) < 150
                 ) {
+                    // Asked at most every two minutes: late at night, or offline, there may be nothing later.
+                    nextMissedCheck = now + 2.minutes
                     show("Missed the ${seg.line}. Finding the next connection…")
-                    retime(legIndex, now)
-                    beginLeg(legIndex)
-                    return false
+                    val before = runtime?.plan
+                    retime(legIndex, now, position = here)
+                    if (runtime?.plan !== before && nextRide(legIndex)?.let { it.departAt > now - 1.minutes } == true) {
+                        dismissMessage()
+                        beginLeg(legIndex)
+                        return false
+                    }
+                    show("No later ${seg.line} found yet. Still looking; or end the trip and pick another way.")
                 }
             } else {
                 val getOffNext = getOffNext(seg, here)
@@ -467,6 +623,9 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
             delay(2_000)
         }
     }
+
+    private fun nextRide(legIndex: Int): Segment.TransitRide? =
+        runtime?.plan?.legs?.getOrNull(legIndex)?.segments?.filterIsInstance<Segment.TransitRide>()?.firstOrNull()
 
     private fun getOffNext(seg: Segment.TransitRide, here: LatLng?): Boolean {
         here ?: return false

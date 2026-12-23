@@ -1,5 +1,15 @@
 package app.waypoint.ui
 
+import app.waypoint.trip.runCatchingUnlessCancelled
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -62,18 +72,24 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     val target = vm.pickTarget
 
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(query) {
-        if (query.isBlank()) { results = emptyList(); error = null; return@LaunchedEffect }
-        delay(1_000)
+        if (query.trim().length < 2) { results = emptyList(); error = null; loading = false; return@LaunchedEffect }
+        // Photon's public server asks for about one request a second; with a Stadia key it can be quicker.
+        delay(if (context.graph.settings.current.usesStadia) 350 else 800)
         loading = true
-        runCatching { context.graph.places.search(query, here, 10) }
+        // Typing on cancels this search: not an error, and the next one takes over the spinner.
+        runCatchingUnlessCancelled { context.graph.places.search(query, here, 10) }
             .onSuccess { results = it; error = null }
-            .onFailure { error = it.message }
+            .onFailure { error = it.friendlyMessage() }
         loading = false
     }
+    // Your own places match as you type, before any answer from the network (and without one).
+    val mine = remember(query, favourites, recents) { ownMatches(query, favourites, recents) }
+    val units = context.graph.settings.current.units
 
     fun choose(place: Place, arrival: LatLng? = null) {
         vm.pick(place, arrival)
@@ -97,7 +113,16 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
                     )
                 },
                 singleLine = true,
-                trailingIcon = { if (loading) CircularProgressIndicator(Modifier.padding(12.dp), strokeWidth = 2.dp) },
+                leadingIcon = { Icon(Icons.Filled.Search, null) },
+                trailingIcon = {
+                    when {
+                        loading -> CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                        query.isNotEmpty() -> IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear") }
+                    }
+                },
+                shape = RoundedCornerShape(28.dp),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words, imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }),
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
@@ -105,22 +130,28 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
             if (target == PickTarget.Origin) item {
                 PlaceRow(Icons.Filled.MyLocation, "Current location", null, null) { vm.useCurrentLocationAsOrigin(); onDone() }
             }
-            error?.let { item { Text("Search failed: $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
+            error?.let { item { Text("Couldn't search. $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
             if (query.isBlank()) {
                 if (favourites.isNotEmpty()) item { SectionLabel("Favourites", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
                 items(favourites, key = { "f" + it.id }) { f ->
-                    PlaceRow(categoryIcon(f.category), f.place.label, f.place.address, distanceText(here, f.place.latLng)) { choose(f.place, f.arrivalPoint) }
+                    PlaceRow(categoryIcon(f.category), f.place.label, f.place.address, distanceText(here, f.place.latLng, units)) { choose(f.place, f.arrivalPoint) }
                 }
                 if (recents.isNotEmpty()) item { SectionLabel("Recent", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
                 items(recents, key = { "r" + Repository.placeKey(it) }) { p ->
-                    PlaceRow(Icons.Filled.History, p.label, p.address, distanceText(here, p.latLng)) { choose(p) }
+                    PlaceRow(Icons.Filled.History, p.label, p.address, distanceText(here, p.latLng, units)) { choose(p) }
                 }
             } else {
                 val favKeys = favourites.map { it.id }.toSet()
-                items(results, key = { "s" + Repository.placeKey(it) }) { p ->
+                val mineKeys = mine.map { it.key }.toSet()
+                items(mine, key = { "m" + it.key }) { m ->
+                    PlaceRow(if (m.favourite) categoryIcon(m.category) else Icons.Filled.History, m.place.label, m.place.address, distanceText(here, m.place.latLng, units)) {
+                        choose(m.place, m.arrival)
+                    }
+                }
+                items(results.filter { Repository.placeKey(it) !in mineKeys }, key = { "s" + Repository.placeKey(it) }) { p ->
                     val fav = Repository.placeKey(p) in favKeys
                     PlaceRow(
-                        Icons.Filled.Place, p.label, p.address, distanceText(here, p.latLng),
+                        Icons.Filled.Place, p.label, p.address, distanceText(here, p.latLng, units),
                         trailing = {
                             IconButton(onClick = { if (fav) vm.unfavourite(Repository.placeKey(p)) else vm.favourite(p) }) {
                                 Icon(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "Remove favourite" else "Add to favourites")
@@ -128,9 +159,9 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
                         },
                     ) { choose(p) }
                 }
-                if (results.isEmpty() && !loading && error == null) item {
+                if (results.isEmpty() && mine.isEmpty() && !loading && error == null && query.trim().length > 2) item {
                     Text(
-                        "No matches yet. Photon knows addresses and landmarks best; save shops you use as favourites.",
+                        "Nothing found for \u201c${query.trim()}\u201d yet. Try the street and town, or hold the map where it is.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp),
                     )
@@ -138,7 +169,7 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
             }
             item {
                 Text(
-                    "Search by Photon · © OpenStreetMap contributors",
+                    (if (context.graph.settings.current.usesStadia) "Search by Stadia Maps" else "Search by Photon") + " · © OpenStreetMap contributors",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -147,10 +178,29 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
     }
 }
 
-private fun distanceText(here: LatLng?, p: LatLng): String? = here?.let {
-    val m = Geo.distanceMeters(it, p)
-    if (m < 1000) "${(m / 10).toInt() * 10} m" else "%.1f km".format(java.util.Locale.UK, m / 1000)
+private fun distanceText(here: LatLng?, p: LatLng, units: app.waypoint.trip.DistanceUnits): String? =
+    here?.let { Format.distance(Geo.distanceMeters(it, p), units) }
+
+/** One of your own places in search. */
+internal data class OwnMatch(val key: String, val place: Place, val arrival: LatLng?, val favourite: Boolean, val category: String?)
+
+/**
+ * Your favourites, then recent places, with every word you typed at the start of a word in their
+ * name, address or category ("home", "kings 406"). At most [MAX_OWN], so the network's answers show too.
+ */
+internal fun ownMatches(query: String, favourites: List<app.waypoint.data.Favourite>, recents: List<Place>): List<OwnMatch> {
+    fun words(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).lowercase()
+        .replace(Regex("\\p{M}+|['\u2019]"), "").split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+    val typed = words(query)
+    if (typed.isEmpty()) return emptyList()
+    fun matches(vararg text: String?): Boolean = text.filterNotNull().flatMap(::words).let { has -> typed.all { t -> has.any { it.startsWith(t) } } }
+    val saved = favourites.filter { matches(it.place.label, it.place.address, it.category) }
+        .map { OwnMatch(it.id, it.place, it.arrivalPoint, true, it.category) }
+    val recent = recents.filter { matches(it.label, it.address) }.map { OwnMatch(Repository.placeKey(it), it, null, false, null) }
+    return (saved + recent).distinctBy { it.key }.take(MAX_OWN)
 }
+
+private const val MAX_OWN = 4
 
 @Composable
 private fun PlaceRow(

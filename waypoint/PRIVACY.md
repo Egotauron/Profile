@@ -10,6 +10,7 @@ Waypoint is a free, open-source navigation app (MIT licence). It is made by an i
 
 - **Trips, saved places, favourites and settings.** They're stored only in the app on your phone. Android may include them in your phone's own backup to your Google account, if you've turned backups on.
 - **Your location.** Waypoint uses it to show you on the map and to guide you while you navigate. It isn't stored on any server, and Waypoint keeps no location history.
+- **The trip you're on.** While a trip is running, its route and how far it's got are saved on the phone, so it can carry on if Android closes the app. That file is deleted when the trip ends, and is left out of backups.
 - **Contacts** (only if you allow access). Used to list the people you can call on WhatsApp from the map. Your contacts are read on the phone and never sent anywhere.
 - **Notification access** (only if you allow it). Used to show what's playing and to control your music and calls from the map. Notifications are read on the phone and never sent anywhere.
 - **Nearby devices / Bluetooth** (only if you allow it). Used to open Waypoint when the car you choose connects. The device list is read on the phone and never sent anywhere.

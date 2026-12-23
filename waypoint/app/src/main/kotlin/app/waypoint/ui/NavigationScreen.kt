@@ -1,5 +1,11 @@
 package app.waypoint.ui
 
+import kotlin.time.Duration.Companion.hours
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -95,7 +101,7 @@ import com.stadiamaps.ferrostar.maplibreui.NavigationMapView
 import kotlinx.coroutines.delay
 
 @Composable
-fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit) {
+fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit, onFinished: () -> Unit = onExit) {
     val state by session.state.collectAsState()
     var confirmEnd by remember { mutableStateOf(false) }
     val plan = state.plan
@@ -105,7 +111,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
         return
     }
     if (state.phase is TripPhase.Finished) {
-        TripComplete(state, onDone = { session.endTrip(); onExit() })
+        TripComplete(state, onDone = { session.endTrip(); onFinished() })
         return
     }
 
@@ -119,6 +125,8 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = false }
     }
+    // Back asks before ending the trip, rather than leaving it running out of sight.
+    BackHandler { confirmEnd = true }
     val controls = rememberMapControls(music)
 
     // Top of the bottom panels, so the buttons on the right can stay clear of them.
@@ -161,6 +169,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
             modifier.fillMaxWidth().onGloballyPositioned { panelTop = it.positionInWindow().y },
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            GpsNotice(state.gps)
             state.message?.let { msg ->
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
                     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -284,6 +293,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
                     state.atStop != null -> ({ ArrivalCard(session, state) })
                     seg is SegmentUi.TransitWait -> ({ TransitWaitCard(session, seg) })
                     seg is SegmentUi.TransitRide -> ({ TransitRideCard(session, seg) })
+                    seg is SegmentUi.Stuck -> ({ StuckCard(session, seg) })
                     seg is SegmentUi.Preparing -> ({
                         InfoCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -436,20 +446,32 @@ internal fun ArrivalCard(session: TripControls, state: SessionState) {
     InfoCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-            Text("Arrived at ${stop.place.label}", style = MaterialTheme.typography.titleMedium)
+            Text("Arrived at ${stop.place.label}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (nextLeg != null) {
-            Text(
-                "Next: ${ModeUi.label(nextLeg.mode)} ${Format.duration(nextLeg.duration)} to ${state.nextStopName}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(ModeUi.icon(nextLeg.mode), null, tint = ModeUi.tint(nextLeg.mode))
+                Column(Modifier.weight(1f)) {
+                    Text("Next: ${state.nextStopName}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${ModeUi.label(nextLeg.mode)} · ${Format.duration(nextLeg.duration)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                (at.wait as? StopWait.Countdown)?.let { w ->
+                    // Labelled: "12:30" alone reads as a time of day.
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Starts in", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            Format.countdown(state.countdownLeft ?: (w.until - Clock.System.now())),
+                            style = MaterialTheme.typography.headlineMedium.merge(Numbers), fontWeight = FontWeight.Bold, color = NavColors.eta(),
+                        )
+                    }
+                }
+            }
         }
-        when (val w = at.wait) {
+        when (at.wait) {
             is StopWait.Countdown -> {
-                Text(
-                    "Continuing to ${state.nextStopName} in ${Format.countdown(state.countdownLeft ?: (w.until - Clock.System.now()))}",
-                    style = MaterialTheme.typography.headlineSmall.merge(Numbers), color = MaterialTheme.colorScheme.primary,
-                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = session::startNextLeg, Modifier.weight(1f)) { Text("Start now") }
                     OutlinedButton(onClick = session::pauseCountdown, Modifier.weight(1f)) { Text("Pause") }
@@ -462,6 +484,42 @@ internal fun ArrivalCard(session: TripControls, state: SessionState) {
                 }
             }
         }
+    }
+}
+
+/** Over the map while guiding, when your position can't be trusted. */
+@Composable
+internal fun GpsNotice(gps: app.waypoint.session.GpsStatus) {
+    if (gps == app.waypoint.session.GpsStatus.OK) return
+    val context = LocalContext.current
+    val off = gps == app.waypoint.session.GpsStatus.OFF
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.tertiaryContainer, shadowElevation = 4.dp) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (off) Icons.Filled.LocationOff else Icons.Filled.GpsNotFixed, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            Text(
+                if (off) "Location is switched off" else "Searching for GPS… the map shows where you last were",
+                Modifier.weight(1f).padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            if (off) {
+                TextButton(onClick = {
+                    runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+/** A part of the trip that couldn't start; it's tried again by itself. */
+@Composable
+internal fun StuckCard(session: TripControls, seg: SegmentUi.Stuck) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Filled.CloudOff, null, tint = MaterialTheme.colorScheme.error)
+            Text("Couldn't get this part's route", style = MaterialTheme.typography.titleMedium)
+        }
+        Text("${seg.text} Waypoint keeps trying.", style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = { session.confirm(UserAction.RETRY) }, Modifier.fillMaxWidth()) { Text("Try now") }
     }
 }
 
@@ -521,13 +579,22 @@ internal fun TripComplete(state: SessionState, onDone: () -> Unit) {
             Icon(Icons.Filled.CheckCircle, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
             Text("Trip complete", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "${plan.legs.size} stop${if (plan.legs.size == 1) "" else "s"} · ended at ${plan.trip.stops.last().place.label}",
-                style = MaterialTheme.typography.bodyMedium,
+                plan.trip.stops.last().place.label,
+                style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            val ended = (state.phase as? TripPhase.Finished)?.at
+            Text(
+                listOfNotNull(
+                    ended?.let { "Arrived ${Format.clock(it)}" },
+                    "${plan.legs.size} stops".takeIf { plan.legs.size > 1 },
+                    ended?.takeIf { it > plan.departAt && it - plan.departAt < 24.hours }?.let { Format.duration(it - plan.departAt) },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium.merge(Numbers), color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val drives = plan.legs.flatMap { it.segments }.filterIsInstance<Segment.Drive>()
             if (drives.isNotEmpty()) {
                 Text(
-                    "Your drive times have updated the drive-time factor (Settings).",
+                    "Your drive time will make the next ETAs better.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )

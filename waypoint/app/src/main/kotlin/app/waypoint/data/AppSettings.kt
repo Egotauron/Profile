@@ -105,7 +105,12 @@ fun voiceLanguage(locale: java.util.Locale = java.util.Locale.getDefault()): Str
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        // A choice this version doesn't know goes back to its default, instead of resetting every setting.
+        coerceInputValues = true
+    }
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
     val current: AppSettings get() = _settings.value

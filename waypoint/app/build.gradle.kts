@@ -116,6 +116,8 @@ android {
         unitTests.isReturnDefaultValues = true
         // Robolectric screenshot tests render the real Compose screens on the JVM.
         unitTests.isIncludeAndroidResources = true
+        // Several test classes at once: the suite takes a fraction of the time.
+        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3) }
     }
 }
 

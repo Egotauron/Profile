@@ -1,6 +1,7 @@
 package app.waypoint.providers
 
 import app.waypoint.trip.ProviderException
+import app.waypoint.trip.ServiceUnreachableException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
@@ -93,7 +94,7 @@ internal suspend fun OkHttpClient.fetch(
                 delay(retryDelayMs(attempt, null))
                 continue
             }
-            throw ProviderException("$what: no connection (${e.message})", e)
+            throw ServiceUnreachableException("$what: no connection (${e.message})", e)
         }
         val noStore = response.header("Cache-Control")?.contains("no-store", ignoreCase = true) == true
         val result = response.use { Triple(it.code, it.body?.string() ?: "", it.header("Retry-After")) }
@@ -109,6 +110,7 @@ internal suspend fun OkHttpClient.fetch(
 
 internal suspend fun OkHttpClient.getJson(url: String, what: String): JsonElement {
     val (code, body) = fetch(Request.Builder().url(url).get().build(), what)
+    if (code in RETRYABLE_STATUSES || code == 500) throw ServiceUnreachableException("$what: HTTP $code")
     if (code !in 200..299) throw ProviderException("$what: HTTP $code")
     return try {
         lenientJson.parseToJsonElement(body)

@@ -1,6 +1,14 @@
 package app.waypoint.ui
 
 import android.app.Application
+import androidx.lifecycle.SavedStateHandle
+import app.waypoint.data.online
+import app.waypoint.trip.Geo
+import app.waypoint.trip.StopOrder
+import app.waypoint.trip.isServiceUnreachable
+import app.waypoint.trip.runCatchingUnlessCancelled
+import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.minutes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.waypoint.data.Favourite
@@ -37,9 +45,18 @@ import kotlinx.coroutines.launch
 
 sealed interface PlanState {
     data object Empty : PlanState
-    data object Planning : PlanState
+    /** Working it out; [previous] stays on screen meanwhile. */
+    data class Planning(val previous: Plan? = null) : PlanState
     data class Ready(val plan: Plan) : PlanState
-    data class Failed(val message: String) : PlanState
+    /** [connection]: for want of a connection, so it's tried again when there is one. */
+    data class Failed(val message: String, val connection: Boolean = false) : PlanState
+
+    /** The plan to show: the current one, or the last one while it's being updated. */
+    val shown: Plan? get() = when (this) {
+        is Ready -> plan
+        is Planning -> previous
+        else -> null
+    }
 }
 
 /** Where a picked place goes. */
@@ -55,10 +72,15 @@ sealed interface PickTarget {
 
 /** The trip builder (spec §6.1). Re-plans about a second after you stop editing. */
 @OptIn(FlowPreview::class)
-class BuilderViewModel(app: Application) : AndroidViewModel(app) {
+class BuilderViewModel @JvmOverloads constructor(
+    app: Application,
+    /** Keeps the trip being planned when Android closes the app in the background (null in tests). */
+    private val saved: SavedStateHandle? = null,
+) : AndroidViewModel(app) {
     private val graph = app.graph
 
-    private val _trip = MutableStateFlow(blankTrip())
+    private val json = Json { ignoreUnknownKeys = true }
+    private val _trip = MutableStateFlow(draft() ?: blankTrip())
     val trip: StateFlow<Trip> = _trip.asStateFlow()
 
     private val _plan = MutableStateFlow<PlanState>(PlanState.Empty)
@@ -96,9 +118,22 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
     init {
         refreshLocation()
         viewModelScope.launch {
-            _trip.drop(1).distinctUntilChanged().debounce(900).collect { replan() }
+            _trip.drop(1).distinctUntilChanged().debounce(EDIT_PAUSE_MS).collect { replan() }
+        }
+        viewModelScope.launch { _trip.collect { t -> saved?.set(DRAFT, json.encodeToString(Trip.serializer(), t)) } }
+        if (_trip.value.stops.isNotEmpty()) replan()
+        // Planning failed for want of a connection: try again as soon as there is one.
+        viewModelScope.launch {
+            app.online().drop(1).collect { online -> if (online && (_plan.value as? PlanState.Failed)?.connection == true) replan() }
         }
     }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun showStateForPreview(state: PlanState) {
+        _plan.value = state
+    }
+
+    private fun draft(): Trip? = saved?.get<String>(DRAFT)?.let { runCatching { json.decodeFromString(Trip.serializer(), it) }.getOrNull() }
 
     private fun blankTrip(): Trip {
         val s = graph.settings.current
@@ -125,7 +160,11 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { getApplication<Application>().currentLocation()?.let { _here.value = it } }
     }
 
-    fun replan() {
+    /**
+     * Plans the trip. The plan on screen stays (marked as being updated) until the new one is
+     * ready. [quiet]: only keeping it current, so nothing shows and a failure changes nothing.
+     */
+    fun replan(quiet: Boolean = false) {
         if (previewOnly) return
         planJob?.cancel()
         val trip = _trip.value
@@ -134,25 +173,40 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
             graph.session.preparedPlan.value = null
             return
         }
+        val previous = _plan.value.shown
         planJob = viewModelScope.launch {
-            _plan.value = PlanState.Planning
+            if (!quiet) _plan.value = PlanState.Planning(previous)
             val start = when (val o = trip.origin) {
                 is Origin.Fixed -> o.place.latLng
-                Origin.CurrentLocation -> getApplication<Application>().currentLocation()?.also { _here.value = it } ?: _here.value
+                Origin.CurrentLocation -> {
+                    val here = getApplication<Application>().currentLocation()?.also { _here.value = it } ?: _here.value
+                    // Hardly moved: keep the same start, so unchanged legs aren't asked for (or redrawn) again.
+                    previous?.takeIf { it.trip.origin == Origin.CurrentLocation }?.start
+                        ?.takeIf { here != null && Geo.distanceMeters(it, here) < SAME_SPOT_M } ?: here
+                }
             }
             if (start == null) {
-                _plan.value = PlanState.Failed("Waiting for your location. Allow location access or choose a start.")
+                if (!quiet) _plan.value = PlanState.Failed("Waiting for your location. Allow location access or choose a start.")
                 return@launch
             }
-            _plan.value = runCatching { graph.planner().plan(trip, start, Clock.System.now()) }
-                .fold(
-                    onSuccess = { plan ->
-                        graph.session.preparedPlan.value = plan
-                        PlanState.Ready(plan)
-                    },
-                    onFailure = { PlanState.Failed(it.message ?: "Couldn't plan this trip") },
-                )
+            runCatchingUnlessCancelled { graph.planner().plan(trip, start, Clock.System.now()) }
+                .onSuccess { plan ->
+                    graph.session.preparedPlan.value = plan
+                    _plan.value = PlanState.Ready(plan)
+                }
+                .onFailure { e ->
+                    if (!quiet) _plan.value = PlanState.Failed("Couldn't plan this trip. ${e.friendlyMessage()}", connection = e.isServiceUnreachable())
+                }
         }
+    }
+
+    /**
+     * Called while the plan is on screen: "Leave now" means now, so a plan more than a couple of
+     * minutes old is worked out again (times, the next bus, where you are).
+     */
+    fun refreshIfStale() {
+        val plan = (_plan.value as? PlanState.Ready)?.plan ?: return
+        if (_trip.value.time == TimeConstraint.LeaveNow && Clock.System.now() - plan.plannedAt > STALE_AFTER) replan(quiet = true)
     }
 
     // ---- Editing ------------------------------------------------------------------------------
@@ -177,7 +231,7 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A long-pressed point as a place: the nearest address (Photon), else its coordinates. */
     suspend fun placeAt(point: LatLng): Place =
-        runCatching { graph.places.reverse(point) }.getOrNull()?.copy(latLng = point) ?: droppedPin(point)
+        runCatchingUnlessCancelled { graph.places.reverse(point) }.getOrNull()?.copy(latLng = point) ?: droppedPin(point)
 
     /** A long-pressed point as the trip's next stop (its new destination). */
     fun addStopAt(place: Place) {
@@ -189,6 +243,12 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
     fun startAt(place: Place) = edit { it.copy(origin = Origin.Fixed(place)) }
 
     companion object {
+        private const val DRAFT = "trip"
+        /** Pause after the last edit before planning again. */
+        private const val EDIT_PAUSE_MS = 600L
+        private const val SAME_SPOT_M = 75.0
+        private val STALE_AFTER = 2.minutes
+
         const val LIVE_DOT_MS = 3_000L
         const val LIVE_DRIVE_MS = 500L
 
@@ -237,8 +297,41 @@ class BuilderViewModel(app: Application) : AndroidViewModel(app) {
         updateStop(stopId) { it.copy(modeToHere = ModeChoice.Fixed(runnerUp.mode)) }
     }
 
+    private val _closed = MutableStateFlow<Trip?>(null)
+
+    /** The trip just closed, for a moment, to undo it. */
+    val closed: StateFlow<Trip?> = _closed.asStateFlow()
+
+    /** Back to the empty map; [undoClear] brings the trip back while it's offered. */
     fun clear() {
+        _closed.value = _trip.value.takeIf { it.stops.isNotEmpty() }
+        reset()
+    }
+
+    fun undoClear() {
+        _closed.value?.let { t -> _trip.value = t }
+        _closed.value = null
+    }
+
+    fun forgetClosed() {
+        _closed.value = null
+    }
+
+    /** The trip is over: nothing to go back to. */
+    fun finished() = reset()
+
+    private fun reset() {
+        planJob?.cancel()
         _trip.value = blankTrip()
+        _plan.value = PlanState.Empty
+        graph.session.preparedPlan.value = null
+    }
+
+    /** A clearly shorter order for the stops, if there is one ([StopOrder]). */
+    fun shorterOrder(): StopOrder.Suggestion? {
+        val t = _trip.value
+        val start = (t.origin as? Origin.Fixed)?.place?.latLng ?: _here.value ?: return null
+        return StopOrder.suggest(start, t.stops)
     }
 
     fun load(trip: Trip) {

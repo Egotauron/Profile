@@ -14,10 +14,10 @@ import androidx.core.location.LocationRequestCompat
 import app.waypoint.trip.LatLng
 import com.stadiamaps.ferrostar.core.location.NavigationLocationProviding
 import com.stadiamaps.ferrostar.core.location.SimulatedLocationProvider
-import java.util.concurrent.Executors
 import kotlin.coroutines.resume
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +30,10 @@ fun Context.hasLocationPermission(): Boolean =
     ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
         ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
+/** "Approximate" location (Android 12+) is off by a kilometre or more: no use for turn-by-turn. */
+fun Context.hasPreciseLocation(): Boolean =
+    ContextCompat.checkSelfPermission(this, android.Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
 fun Location.toLatLng() = LatLng(latitude, longitude)
 
 /** The phone's last known position, without waiting for a fix; null without permission. */
@@ -40,11 +44,18 @@ fun Context.lastKnownLatLng(): LatLng? {
     return lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }?.toLatLng()
 }
 
-/** One fresh fix (or the last known one) for planning from "Current location". */
+/**
+ * Where you are, for planning from "Current location": a good fix from the last
+ * [RECENT_FIX_MS] if there is one (the map usually has one, so planning doesn't wait), else a new
+ * one, else the last known.
+ */
 @SuppressLint("MissingPermission")
 suspend fun Context.currentLocation(timeoutMs: Long = 8_000): LatLng? {
     if (!hasLocationPermission()) return null
     val lm = getSystemService(LocationManager::class.java)
+    fun known() = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+    known().filter { SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < RECENT_FIX_MS * 1_000_000 && it.hasAccuracy() && it.accuracy <= 50f }
+        .maxByOrNull { it.elapsedRealtimeNanos }?.let { return it.toLatLng() }
     val providers = buildList {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) add(LocationManager.FUSED_PROVIDER)
         if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
@@ -55,13 +66,14 @@ suspend fun Context.currentLocation(timeoutMs: Long = 8_000): LatLng? {
             suspendCancellableCoroutine<Location?> { cont ->
                 val signal = androidx.core.os.CancellationSignal()
                 cont.invokeOnCancellation { signal.cancel() }
-                LocationManagerCompat.getCurrentLocation(lm, provider, signal, Executors.newSingleThreadExecutor()) { loc -> cont.resume(loc) }
+                LocationManagerCompat.getCurrentLocation(lm, provider, signal, ContextCompat.getMainExecutor(this@currentLocation)) { loc -> cont.resume(loc) }
             }
         }
     }
-    val last = lm.getProviders(true).mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
-    return (fresh ?: last)?.toLatLng()
+    return (fresh ?: known().maxByOrNull { it.time })?.toLatLng()
 }
+
+private const val RECENT_FIX_MS = 20_000L
 
 /**
  * GPS for navigation. Ferrostar's own provider asks for the fused provider through Android's old
@@ -79,6 +91,9 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && LocationManager.FUSED_PROVIDER in enabled -> LocationManager.FUSED_PROVIDER
             LocationManager.GPS_PROVIDER in enabled -> LocationManager.GPS_PROVIDER
             LocationManager.NETWORK_PROVIDER in enabled -> LocationManager.NETWORK_PROVIDER
+            // Location is off: ask anyway, and positions start as soon as it's switched on.
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lm.hasProvider(LocationManager.FUSED_PROVIDER) -> LocationManager.FUSED_PROVIDER
+            LocationManager.GPS_PROVIDER in lm.allProviders -> LocationManager.GPS_PROVIDER
             else -> LocationManager.PASSIVE_PROVIDER
         }
     }
@@ -89,10 +104,8 @@ class GpsLocationProvider(private val context: Context) : NavigationLocationProv
 
     @SuppressLint("MissingPermission")
     override fun locationUpdates(intervalMillis: Long): Flow<Location> = callbackFlow {
-        if (!context.hasLocationPermission()) {
-            awaitClose()
-            return@callbackFlow
-        }
+        // Not allowed yet (the first time the app opens): start as soon as it is.
+        while (!context.hasLocationPermission()) delay(1_000)
         val provider = provider()
         val listener = LocationListenerCompat { trySend(it) }
         // A recent fix straight away, so the map doesn't wait for the first new one.
