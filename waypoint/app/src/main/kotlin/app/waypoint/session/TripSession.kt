@@ -31,7 +31,13 @@ import app.waypoint.trip.TripRuntime
 import app.waypoint.trip.TripSnapshot
 import app.waypoint.trip.runCatchingUnlessCancelled
 import app.waypoint.ui.friendlyMessage
-import app.waypoint.trip.VehicleState
+import app.waypoint.trip.Here
+import app.waypoint.trip.Stop
+import app.waypoint.trip.insertPoints
+import app.waypoint.trip.Trip
+import app.waypoint.trip.vehiclesAfter
+import app.waypoint.trip.vehiclesOnLeg
+import kotlin.math.roundToInt
 import com.stadiamaps.ferrostar.core.AndroidTtsObserver
 import com.stadiamaps.ferrostar.core.CustomRouteProvider
 import com.stadiamaps.ferrostar.core.FerrostarCore
@@ -129,6 +135,10 @@ data class SessionState(
         }
     val legIndex: Int? get() = (phase as? TripPhase.OnLeg)?.legIndex
     val atStop: TripPhase.AtStop? get() = phase as? TripPhase.AtStop
+    /** Where a new stop can go in the stop list. */
+    val insertPoints: IntRange get() = phase.insertPoints(stopCount, onBoard = segment is SegmentUi.TransitRide)
+    /** Under way to a stop with another after it, and not on a bus or train. */
+    val canSkipCurrent: Boolean get() = legIndex?.let { it + 1 < stopCount } == true && segment !is SegmentUi.TransitRide
     val stopName: String? get() = plan?.trip?.stops?.getOrNull(stopNumber - 1)?.place?.label
     val nextStopName: String? get() = atStop?.let { plan?.trip?.stops?.getOrNull(it.stopIndex + 1)?.place?.label }
     val nextLegMode: TravelMode? get() = atStop?.let { plan?.legs?.getOrNull(it.stopIndex + 1)?.mode }
@@ -312,6 +322,7 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         tickJob?.cancel()
         trackJob?.cancel()
         gpsJob?.cancel()
+        changeJob?.cancel()
         engine.stop()
         if (runtime != null) persist(null)
         runtime?.end(now())
@@ -370,7 +381,7 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         val planned = rt.plan
         show("Skipping ${planned.trip.stops.firstOrNull { it.id == skippedId }?.place?.label ?: "the next stop"}…")
         val updated = runCatchingUnlessCancelled {
-            graph.planner().replanFrom(planned, atStop, here, now(), skippedId, vehicleStateAt(planned, atStop))
+            graph.planner().replanFrom(planned, atStop, here, now(), skippedId, planned.vehiclesAfter(atStop))
         }.getOrElse { return show("Couldn't skip the stop. ${it.friendlyMessage()}") }
         // You set off, or skipped again, in the meantime: this answer no longer fits.
         if (runtime !== rt || rt.plan !== planned || (rt.phase as? TripPhase.AtStop)?.stopIndex != atStop) return
@@ -379,18 +390,94 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         if (updated.legs.size == atStop + 1) finish() else show("Skipped. Next: ${updated.trip.stops[atStop + 1].place.label}")
     }
 
-    /** Where your car and bike are after arriving at [stopIndex] (vehicle rule, §4.3). */
-    private fun vehicleStateAt(plan: Plan, stopIndex: Int): VehicleState {
-        fun lastAt(mode: TravelMode): Pair<LatLng?, Boolean> {
-            val i = plan.legs.take(stopIndex + 1).indexOfLast { it.mode == mode }
-            if (i < 0) return plan.start to false
-            val stop = plan.trip.stops[i]
-            val at = if (mode == TravelMode.DRIVE) stop.arrivalPoint ?: stop.place.latLng else stop.place.latLng
-            return at to (i == stopIndex && !stop.leaveVehicle)
+    // ---- Changing the stops on the way ----------------------------------------------------------
+
+    /** How much later than planned the current leg looks like ending, for judging a detour's cost. */
+    private var lateBy: Duration = Duration.ZERO
+
+    /**
+     * The trip with [stop] at [at], or null [stop]: without the one at [at]. Legs before that are
+     * untouched. If it changes where you're going now, the way there starts from here.
+     */
+    private suspend fun changed(plan: Plan, phase: TripPhase, stop: Stop?, at: Int): Plan {
+        val after = plan.trip.stops.drop(if (stop == null) at + 1 else at)
+        val rest = if (stop == null) after
+        // Travelled to the way the stop it comes before was going to be.
+        else listOf(stop.copy(modeToHere = after.firstOrNull()?.modeToHere ?: stop.modeToHere)) + after
+        val position = _state.value.userLocation
+        val here = when (phase) {
+            is TripPhase.OnLeg -> if (at != phase.legIndex) null else {
+                val p = position ?: throw IllegalStateException("Waiting for your location.")
+                Here(p, location.recentCourse()?.roundToInt(), plan.vehiclesOnLeg(at, p))
+            }
+            is TripPhase.AtStop -> if (at != phase.stopIndex + 1) null
+            else Here(position ?: plan.trip.stops[phase.stopIndex].place.latLng, vehicles = plan.vehiclesAfter(phase.stopIndex))
+            else -> throw IllegalStateException("The trip has ended.")
         }
-        val (car, withCar) = lastAt(TravelMode.DRIVE)
-        val (bike, withBike) = lastAt(TravelMode.CYCLE)
-        return VehicleState(car, withCar, bike, withBike)
+        // At a stop with a countdown, the next leg starts when that ends.
+        val from = ((phase as? TripPhase.AtStop)?.wait as? StopWait.Countdown)?.until?.let { maxOf(it, now()) } ?: now()
+        return graph.planner().replanRest(plan, at, rest, from, here)
+    }
+
+    /** What going to [stop] at [at] adds to the trip; null if it can't be told right now. */
+    suspend fun extraTime(stop: Stop, at: Int): Duration? {
+        val rt = runtime ?: return null
+        val plan = rt.plan
+        val restarts = rt.currentLegIndex == at
+        return runCatchingUnlessCancelled { changed(plan, rt.phase, stop, at).arriveAt - plan.arriveAt - (if (restarts) lateBy else Duration.ZERO) }.getOrNull()
+    }
+
+    /** Adds [stop] to the running trip at [at] (one of [SessionState.insertPoints]). */
+    fun addStop(stop: Stop, at: Int) = change("Adding ${stop.place.label}…", "Couldn't add ${stop.place.label}.") { plan, phase ->
+        if (plan.trip.stops.size >= Trip.MAX_STOPS) throw IllegalStateException("${Trip.MAX_STOPS} stops is the most a trip can have.")
+        // The trip may have moved past the chosen place while you were choosing: then it's next.
+        val first = _state.value.insertPoints.first
+        Change(changed(plan, phase, stop, maxOf(at, first)), maxOf(at, first), "${stop.place.label} added")
+    }
+
+    /** Drops the stop you're on the way to and carries on to the one after it. */
+    fun skipCurrentStop() {
+        val name = _state.value.stopName
+        change("Skipping $name…", "Couldn't skip $name.") { plan, phase ->
+            val at = (phase as? TripPhase.OnLeg)?.legIndex ?: return@change null
+            if (plan.trip.stops[at].place.label != name || at + 1 >= plan.legs.size) return@change null
+            Change(changed(plan, phase, null, at), at, "Skipped. Next: ${plan.trip.stops[at + 1].place.label}")
+        }
+    }
+
+    private class Change(val plan: Plan, val at: Int, val done: String)
+
+    private var changeJob: Job? = null
+
+    /** Works out a change and applies it; worked out again if the trip moved on meanwhile. */
+    private fun change(doing: String, failed: String, work: suspend (Plan, TripPhase) -> Change?) {
+        changeJob?.cancel()
+        changeJob = scope.launch {
+            show(doing)
+            repeat(3) {
+                val rt = runtime ?: return@launch
+                val plan = rt.plan
+                val phase = rt.phase
+                val change = runCatchingUnlessCancelled { work(plan, phase) }.getOrElse { return@launch show("$failed ${it.friendlyMessage()}") }
+                if (runtime !== rt) return@launch
+                if (change == null) return@launch dismissMessage()
+                if (rt.plan === plan && rt.phase == phase) {
+                    handle(rt.changeStops(change.plan, restartLeg = rt.currentLegIndex == change.at, now()))
+                    showBriefly(change.done)
+                    return@launch
+                }
+            }
+            show("$failed Try again in a moment.")
+        }
+    }
+
+    /** A message that goes away by itself. */
+    private fun showBriefly(message: String) {
+        show(message)
+        scope.launch {
+            delay(6_000)
+            _state.update { if (it.message == message) it.copy(message = null) else it }
+        }
     }
 
     private fun finish() {
@@ -456,6 +543,7 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
     private fun beginLeg(index: Int, fromSegment: Int = 0, resumed: Boolean = false) {
         legJob?.cancel()
         tickJob?.cancel()
+        lateBy = Duration.ZERO
         _state.update { it.copy(segmentIndex = fromSegment, countdownLeft = null, segment = SegmentUi.Idle) }
         legJob = scope.launch {
             var from = fromSegment
@@ -517,8 +605,9 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         val here = _state.value.userLocation ?: withTimeoutOrNull(10_000) { _state.first { it.userLocation != null }.userLocation } ?: return route
         val end = route.geometry.last()
         if (Geo.distanceMeters(here, route.geometry.first()) < FerrostarNavigationEngine.ARRIVAL_RADIUS_M) return route
+        val heading = if (mode == TravelMode.WALK) null else location.recentCourse()?.roundToInt()
         return runCatchingUnlessCancelled {
-            graph.routes().route(RouteRequest(mode, listOf(here, end), graph.settings.current.plannerSettings().routeOptions)).legs.single()
+            graph.routes().route(RouteRequest(mode, listOf(here, end), graph.settings.current.plannerSettings().routeOptions, heading)).legs.single()
         }.getOrDefault(route)
     }
 
@@ -554,6 +643,8 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         val rt = runtime ?: return
         val leg = rt.plan.legs.getOrNull(legIndex) ?: return
         val after = leg.segments.drop(_state.value.segmentIndex + 1).fold(Duration.ZERO) { acc, s -> if (s is Segment.Park) acc else acc + s.duration }
+        val parking = leg.segments.drop(_state.value.segmentIndex + 1).filterIsInstance<Segment.Park>().fold(Duration.ZERO) { acc, p -> acc + p.duration }
+        lateBy = now + segmentRemaining + after + parking - leg.arriveAt
         handle(rt.onProgress(now, segmentRemaining + after))
     }
 

@@ -21,8 +21,11 @@ import app.waypoint.trip.Trip
 import app.waypoint.trip.TripPhase
 import app.waypoint.trip.TripSnapshot
 import app.waypoint.ui.BuilderViewModel
+import app.waypoint.ui.PickTarget
 import app.waypoint.ui.PlanState
+import app.waypoint.ui.extraTime
 import app.waypoint.ui.friendlyMessage
+import app.waypoint.ui.insertChoices
 import app.waypoint.ui.ownMatches
 import app.waypoint.ui.resumeText
 import java.io.File
@@ -131,5 +134,31 @@ class ReliabilityAppTest {
         assertEquals(listOf("Café Nero"), labels("cafe"))
         assertEquals(emptyList(), labels("ing"))
         assertEquals(emptyList(), labels("  "))
+    }
+
+    @Test
+    fun aNewStopsPlacesAreNamedByTheStopsAroundThem() {
+        val stops = listOf("Shop", "Home")
+        assertEquals(listOf("Next, before Shop", "After Shop", "After Home"), insertChoices(0..2, stops, nextIndex = 0).map { it.title })
+        // At the shop: next is before Home. On the bus to the shop: nothing is "next".
+        assertEquals(listOf("Next, before Home", "After Home"), insertChoices(1..2, stops, nextIndex = 1).map { it.title })
+        assertEquals(listOf("After Shop", "After Home"), insertChoices(1..2, stops, nextIndex = -1).map { it.title })
+        assertEquals(listOf("no extra time", "+4 min"), listOf((-30).minutes / 60, 4.minutes).map(::extraTime))
+    }
+
+    @Test
+    fun aPlaceFoundDuringATripWaitsForYourAnswerAndLeavesThePlannerAlone() {
+        val vm = BuilderViewModel(app)
+        vm.addStopAt(place("Shop"))
+        vm.pickTarget = PickTarget.DuringTrip
+        vm.pick(place("Petrol"))
+        assertEquals("Petrol", vm.adding.value?.place?.label)
+        assertEquals(1, vm.trip.value.stops.size)
+        // Once added, the planner's copy of that trip follows; another trip's doesn't.
+        val running = vm.trip.value.copy(stops = listOf(Stop("p", place("Petrol"))) + vm.trip.value.stops)
+        vm.followRunning(running.copy(id = "other"))
+        assertEquals(1, vm.trip.value.stops.size)
+        vm.followRunning(running)
+        assertEquals(listOf("Petrol", "Shop"), vm.trip.value.stops.map { it.place.label })
     }
 }

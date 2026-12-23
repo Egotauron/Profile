@@ -105,6 +105,7 @@ If a trip is already running when the car connects, the car opens straight on it
 - **Start:** turn-by-turn by voice. Music ducks while it speaks.
   - The top bar shows *Stop 2 of 5*, the music chip (tap to open your player; long-press to choose a default one) and ⋯ (*Open in Google Maps / Organic Maps / OsmAnd*, mute, *End trip*).
   - At each stop you get an Auto countdown (*Start now · Pause*) or a Manual card (*Start next leg · Skip next stop*).
+- **Changing your mind on the way:** *Add a stop* (map button or ⋯) finds a place and asks when to go: next, or after any stop still ahead, with the time each adds. ⋯ → *Skip …* drops the stop you're heading to. Only what comes after the change is planned again, and a new way from here starts in the direction you're facing. On a bus or train, the next stop can't be changed until you're off.
 - **Transit legs:** you walk to the stop with guidance. The app shows TfL live arrivals while you wait, alerts *Get off at the next stop*, and re-plans if you miss the connection.
 - **Music:** in Settings → *Music when a trip starts*, choose to resume what you last played or play a playlist from your default player. Players that don't let other apps browse them fall back to resuming.
 - **ULEZ:** turn off *My car meets the ULEZ standards* in Settings if it doesn't; London drives then show a ULEZ warning.
@@ -160,7 +161,6 @@ cargo run --release -- ../../providers/build/simulation/routes   # or ../../trip
 ## Not built yet / known gaps
 
 - **Automated checks don't cover a real phone or car.** They cover the trip logic on a simulated day, guidance in Ferrostar's engine, and the screens rendered on the JVM. The live map, GPS, voice, music, calls and Android Auto need trying on a device.
-- **Stops can't be added during a trip.** End it, add the stop in the planner and start again.
 - **Phase 4 offline mode** (on-device Valhalla + PMTiles regions) isn't built, and nor are iOS/CarPlay.
 - **The charge-zone and ULEZ boundaries are hand-drawn.** The charge zone runs just inside the Inner Ring Road (Mon–Fri 07–18; weekends and bank holidays 12–18); the ULEZ uses the rough Greater London outline. One-off bank holidays aren't included; check TfL before relying on it. Driving *around* the charge zone needs a routing server that accepts large polygons, which the public one doesn't.
 - **Organic Maps only gets the next stop.** Its link format has no intermediate stops. Google Maps and OsmAnd get them all.

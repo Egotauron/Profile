@@ -1,5 +1,6 @@
 package app.waypoint
 
+import app.waypoint.ui.PickTarget
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import app.waypoint.ui.ResumeTripDialog
@@ -110,6 +111,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                val adding by vm.adding.collectAsState()
+                LaunchedEffect(Unit) {
+                    session.state.collect { s -> if (s.active) s.plan?.let { vm.followRunning(it.trip) } else vm.doneAdding() }
+                }
+
                 // A trip was under way when Android closed the app: carry on, or not.
                 val unfinished by session.resumable.collectAsState()
                 unfinished?.let { saved ->
@@ -154,6 +160,9 @@ class MainActivity : ComponentActivity() {
                                 onExit = ::toBuilder,
                                 // Arrived: back to the empty map, not to the route just driven.
                                 onFinished = { vm.finished(); toBuilder() },
+                                onAddStop = { vm.pickTarget = PickTarget.DuringTrip; nav.navigate("search") },
+                                adding = adding,
+                                onAdded = vm::doneAdding,
                             )
                         }
                         composable("live-timeline") {

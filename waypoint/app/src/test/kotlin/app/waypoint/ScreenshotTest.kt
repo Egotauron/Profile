@@ -162,6 +162,18 @@ class ScreenshotTest {
         shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
     }
 
+    /** A place found on the way: when to go there, and what each choice adds. */
+    @Test
+    fun addStopOnTheWay() = shoot("21-add-stop") {
+        val choices = app.waypoint.ui.insertChoices(0..3, plan.trip.stops.take(3).map { it.place.label }, nextIndex = 0)
+        Column(Modifier.padding(top = 24.dp)) {
+            app.waypoint.ui.AddStopChoices(
+                app.waypoint.ui.AddingStop(app.waypoint.trip.Place(null, plan.start, "Shell King's Road", "King's Road, London SW3")),
+                choices, mapOf(0 to kotlin.time.Duration.parse("4m"), 1 to kotlin.time.Duration.parse("12m")),
+            ) {}
+        }
+    }
+
     /** When something's wrong on the way: GPS lost, location off, a part that couldn't start; and undo. */
     @Test
     fun notices() = shoot("20-notices") {

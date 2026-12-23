@@ -1,5 +1,6 @@
 package app.waypoint.ui
 
+import androidx.compose.material.icons.filled.AddLocationAlt
 import kotlin.time.Duration.Companion.hours
 import androidx.activity.compose.BackHandler
 import androidx.compose.material.icons.filled.LocationOff
@@ -101,7 +102,13 @@ import com.stadiamaps.ferrostar.maplibreui.NavigationMapView
 import kotlinx.coroutines.delay
 
 @Composable
-fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit, onFinished: () -> Unit = onExit) {
+fun NavigationScreen(
+    session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit, onFinished: () -> Unit = onExit,
+    /** Find another stop; the place comes back as [adding]. */
+    onAddStop: () -> Unit = {},
+    adding: AddingStop? = null,
+    onAdded: () -> Unit = {},
+) {
     val state by session.state.collectAsState()
     var confirmEnd by remember { mutableStateOf(false) }
     val plan = state.plan
@@ -154,6 +161,9 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }
+            if (state.stopCount < app.waypoint.trip.Trip.MAX_STOPS) {
+                RoundMapButton("Add a stop", onClick = onAddStop) { Icon(Icons.Filled.AddLocationAlt, null) }
+            }
             controls.buttons()
         }
     }
@@ -194,7 +204,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
     fun Sheet(info: SheetInfo) {
         val widget = controls.panel
         BottomSlot(
-            sheet = { NavSheet(info, units, onEnd = { confirmEnd = true }) { open, close -> TripMenu(open, close, state, onTimeline) } },
+            sheet = { NavSheet(info, units, onEnd = { confirmEnd = true }) { open, close -> TripMenu(open, close, state, onTimeline, onAddStop, session::skipCurrentStop) } },
             widget = widget,
         )
     }
@@ -311,6 +321,19 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
         }
     }
 
+    if (adding != null) {
+        val stop = remember(adding) { app.waypoint.trip.Stop(java.util.UUID.randomUUID().toString(), adding.place, arrivalPoint = adding.arrivalPoint) }
+        val first = state.insertPoints.first
+        AddStopSheet(
+            adding,
+            // The next stop is only "next" when it can still be changed (not from a moving bus).
+            insertChoices(state.insertPoints, plan.trip.stops.map { it.place.label }, nextIndex = if (seg is SegmentUi.TransitRide) -1 else first),
+            extra = { c -> session.extraTime(stop, c.at) },
+            onPick = { c -> session.addStop(stop, c.at); onAdded() },
+            onDismiss = onAdded,
+        )
+    }
+
     if (confirmEnd) {
         AlertDialog(
             onDismissRequest = { confirmEnd = false },
@@ -358,9 +381,15 @@ private fun sheetInfo(state: SessionState, segmentLeft: kotlin.time.Duration?, d
 
 /** The sheet's menu: timeline, open the remaining stops in another app, end the trip. */
 @Composable
-private fun TripMenu(open: Boolean, close: () -> Unit, state: SessionState, onTimeline: () -> Unit) {
+private fun TripMenu(
+    open: Boolean, close: () -> Unit, state: SessionState, onTimeline: () -> Unit, onAddStop: () -> Unit, onSkip: () -> Unit,
+) {
     val context = LocalContext.current
     DropdownMenu(open, close) {
+        if (state.stopCount < app.waypoint.trip.Trip.MAX_STOPS) DropdownMenuItem({ Text("Add a stop") }, { close(); onAddStop() })
+        if (state.canSkipCurrent) {
+            DropdownMenuItem({ Text("Skip ${state.stopName}", maxLines = 1, overflow = TextOverflow.Ellipsis) }, { close(); onSkip() })
+        }
         DropdownMenuItem({ Text("Timeline") }, { close(); onTimeline() })
         remainingTargets(state).takeIf { it.isNotEmpty() }?.let { remaining ->
             val mode = state.plan?.legs?.getOrNull(state.stopNumber - 1)?.mode ?: app.waypoint.trip.TravelMode.DRIVE
