@@ -1,0 +1,5 @@
+{"geocoding":{"version":"2"},"type":"FeatureCollection","features":[
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-0.1764,51.4967]},"properties":{"gid":"openstreetmap:venue:way/23605013","layer":"venue","precision":"point","name":"Natural History Museum","coarse_location":"London, England, United Kingdom","distance":1.2}},
+{"type":"Feature","geometry":{"type":"Point","coordinates":[-0.1773,51.4975]},"properties":{"gid":"whosonfirst:locality:101750367","layer":"locality","name":"South Kensington","coarse_location":"London, England, United Kingdom"}},
+{"type":"Feature","properties":{"name":"No geometry, skipped"}}
+]}

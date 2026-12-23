@@ -1,5 +1,11 @@
 package app.waypoint.ui
 
+import kotlin.time.Duration.Companion.hours
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.LocationOff
+import androidx.compose.material.icons.filled.GpsNotFixed
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -41,6 +47,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -76,26 +85,25 @@ import app.waypoint.trip.OpenIn
 import app.waypoint.trip.Segment
 import app.waypoint.trip.StopWait
 import app.waypoint.trip.TripPhase
-import com.stadiamaps.ferrostar.maplibreui.views.DynamicallyOrientingNavigationView
 import androidx.compose.material.icons.filled.Navigation
 import com.stadiamaps.ferrostar.maplibreui.runtime.rememberNavigationMapState
 import com.stadiamaps.ferrostar.maplibreui.runtime.NavigationCameraMode
-import com.stadiamaps.ferrostar.composeui.config.NavigationViewComponentBuilder
-import com.stadiamaps.ferrostar.composeui.config.VisualNavigationViewConfig
-import com.stadiamaps.ferrostar.composeui.config.withCustomOverlayView
-import com.stadiamaps.ferrostar.composeui.config.withInstructionsView
-import com.stadiamaps.ferrostar.composeui.config.withProgressView
-import com.stadiamaps.ferrostar.composeui.config.withRoadNameView
 import com.stadiamaps.ferrostar.composeui.views.components.InstructionsView
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Clock
 import org.maplibre.compose.style.BaseStyle
+import androidx.compose.foundation.layout.PaddingValues
+import org.maplibre.compose.map.OrnamentOptions
+import org.maplibre.compose.map.MapOptions
+import com.stadiamaps.ferrostar.maplibreui.routeline.RouteOverlayBuilder
+import com.stadiamaps.ferrostar.maplibreui.routeline.BorderedPolyline
+import com.stadiamaps.ferrostar.maplibreui.NavigationMapView
+import kotlinx.coroutines.delay
 
 @Composable
-fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit) {
+fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean, onTimeline: () -> Unit, onExit: () -> Unit, onFinished: () -> Unit = onExit) {
     val state by session.state.collectAsState()
     var confirmEnd by remember { mutableStateOf(false) }
-    var musicOpen by remember { mutableStateOf(false) }
     val plan = state.plan
 
     if (plan == null) {
@@ -103,34 +111,23 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
         return
     }
     if (state.phase is TripPhase.Finished) {
-        TripComplete(state, onDone = { session.endTrip(); onExit() })
+        TripComplete(state, onDone = { session.endTrip(); onFinished() })
         return
     }
 
     val context = LocalContext.current
     val units = context.graph.settings.current.units
-    val muted by session.tts.muteState.collectAsState()
-    val now by music.nowPlaying.collectAsState()
-    val access by music.access.collectAsState()
-    var pickPlayer by remember { mutableStateOf(false) }
-    var explainAccess by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { music.refreshAccess() }
-    val playerPkg = now?.packageName ?: music.currentPlayerPackage()
-    val appIcon = remember(playerPkg) { music.appIcon(playerPkg)?.asImageBitmap() }
-    val starting by music.starting.collectAsState()
-    var browseMusic by remember { mutableStateOf(false) }
+    val voiceMode by session.voice.mode.collectAsState()
 
-    val calls = context.graph.calls
-    val liveCall by calls.liveCall.collectAsState()
-    var callsOpen by remember { mutableStateOf(false) }
-    var contactsAccess by remember { mutableStateOf(calls.hasContactsAccess()) }
-    var contacts by remember { mutableStateOf<List<app.waypoint.calls.CallContact>?>(null) }
-    val whatsApp = remember { calls.whatsAppInstalled() }
-    val askContacts = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { contactsAccess = it }
-    val whatsAppIcon = remember { (music.appIcon("com.whatsapp") ?: music.appIcon("com.whatsapp.w4b"))?.asImageBitmap() }
-    val caller = liveCall?.caller
-    val callerPhoto by produceState<android.graphics.Bitmap?>(null, caller, contactsAccess) { value = caller?.let { calls.photoFor(it) } }
-    LaunchedEffect(callsOpen, contactsAccess) { if (callsOpen && contactsAccess) contacts = calls.contacts() }
+    // The screen stays on while you navigate.
+    val view = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(view) {
+        view.keepScreenOn = true
+        onDispose { view.keepScreenOn = false }
+    }
+    // Back asks before ending the trip, rather than leaving it running out of sight.
+    BackHandler { confirmEnd = true }
+    val controls = rememberMapControls(music)
 
     // Top of the bottom panels, so the buttons on the right can stay clear of them.
     var panelTop by remember { mutableFloatStateOf(Float.NaN) }
@@ -145,9 +142,19 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
             if (!following && state.segment is SegmentUi.Guiding) {
                 RoundMapButton("Follow my position", onClick = { following = true }) { Icon(Icons.Filled.Navigation, null) }
             }
-            SoundButton(muted) { session.tts.setMuted(!muted) }
-            MusicButton(appIcon, musicOpen, onToggle = { musicOpen = !musicOpen; if (musicOpen) callsOpen = false }, onLongPress = { pickPlayer = true })
-            CallButton(live = liveCall != null, open = callsOpen) { callsOpen = !callsOpen; if (callsOpen) musicOpen = false }
+            SoundButton(voiceMode) {
+                val now = session.cycleVoice()
+                android.widget.Toast.makeText(
+                    context,
+                    when (now) {
+                        app.waypoint.session.VoiceMode.ON -> "Voice on"
+                        app.waypoint.session.VoiceMode.QUIET -> "Voice: road changes only"
+                        app.waypoint.session.VoiceMode.OFF -> "Voice off"
+                    },
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+            controls.buttons()
         }
     }
 
@@ -162,6 +169,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
             modifier.fillMaxWidth().onGloballyPositioned { panelTop = it.positionInWindow().y },
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            GpsNotice(state.gps)
             state.message?.let { msg ->
                 Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.inverseSurface, shadowElevation = 4.dp) {
                     Row(Modifier.padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,50 +192,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
      */
     @Composable
     fun Sheet(info: SheetInfo) {
-        val call = liveCall
-        val widget: (@Composable (Modifier) -> Unit)? = when {
-            call != null -> { m ->
-                LiveCallPanel(
-                    call,
-                    photo = callerPhoto,
-                    hasNotificationAccess = access,
-                    onAnswer = { calls.answer(call) },
-                    onDecline = { calls.decline(call) },
-                    onHangUp = { calls.hangUp(call) },
-                    onOpen = { calls.open(call) },
-                    onAllowAccess = { explainAccess = true },
-                    modifier = m,
-                )
-            }
-            callsOpen -> { m ->
-                CallPanel(
-                    contacts = contacts,
-                    hasContactsAccess = contactsAccess,
-                    whatsAppInstalled = whatsApp,
-                    appIcon = whatsAppIcon,
-                    photo = calls::photo,
-                    onAllowContacts = { askContacts.launch(android.Manifest.permission.READ_CONTACTS) },
-                    onCall = { callsOpen = false; calls.call(it) },
-                    modifier = m,
-                )
-            }
-            musicOpen -> { m ->
-                MediaPanel(
-                    now = now,
-                    hasAccess = access,
-                    playerName = music.playerName(playerPkg),
-                    onPrevious = music::previous,
-                    onPlayPause = music::playPause,
-                    onNext = music::next,
-                    onOpenPlayer = { music.launchPlayer(playerPkg) },
-                    onAllowAccess = { explainAccess = true },
-                    starting = starting,
-                    onBrowse = { if (playerPkg != null) browseMusic = true else pickPlayer = true },
-                    modifier = m,
-                )
-            }
-            else -> null
-        }
+        val widget = controls.panel
         BottomSlot(
             sheet = { NavSheet(info, units, onEnd = { confirmEnd = true }) { open, close -> TripMenu(open, close, state, onTimeline) } },
             widget = widget,
@@ -236,80 +201,79 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
 
     val gpsLine by session.gpsDetails.collectAsState()
 
-    // During guidance: where the sheet starts and the overlay ends (window pixels), to float the
-    // stack just above the sheet, and the street name Ferrostar reports.
+    // During guidance: where the bottom slot starts (window pixels), to keep you above it.
     var sheetTop by remember { mutableFloatStateOf(Float.NaN) }
-    var overlayBottom by remember { mutableFloatStateOf(Float.NaN) }
-    var guidedRoad by remember { mutableStateOf<String?>(null) }
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val windowHeight = with(density) { androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.height.toDp() }
 
     val seg = state.segment
     if (seg is SegmentUi.Guiding && state.atStop == null) {
         val mapState = rememberNavigationMapState(initialCameraMode = NavigationCameraMode.FREE)
-        val mapUi by session.mapViewModel.navigationUiState.collectAsState()
+        val ui by session.mapViewModel.navigationUiState.collectAsState()
         val settings by context.graph.settings.settings.collectAsState(context.graph.settings.current)
+        val sheetTopDp = if (sheetTop.isNaN()) null else with(density) { sheetTop.toDp() }
         LaunchedEffect(Unit) { following = true }
         FollowCamera(
             state = mapState,
             following = following,
             onStopFollowing = { following = false },
-            here = mapUi.location,
+            here = ui.location,
             mode = seg.mode,
             tilted = settings.tiltedMap,
-            aboveY = if (sheetTop.isNaN()) null else with(density) { sheetTop.toDp() },
+            aboveY = sheetTopDp,
         )
-        DynamicallyOrientingNavigationView(
-            modifier = Modifier.fillMaxSize(),
-            baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else MapStyles.DAY),
-            navigationMapState = mapState,
-            viewModel = session.mapViewModel,
-            theme = WaypointNavTheme,
-            // Ferrostar's recentre button is replaced by ours (it would turn its own follow mode on).
-            config = VisualNavigationViewConfig(showMute = false, showZoom = false, showRecenter = false),
-            views = NavigationViewComponentBuilder.Default(WaypointNavTheme)
-                .withInstructionsView { modifier, ui ->
-                    ui.visualInstruction?.let { instruction ->
-                        InstructionsView(
-                            instructions = instruction,
-                            distanceToNextManeuver = ui.progress?.distanceToNextManeuver,
-                            modifier = modifier,
-                            theme = WaypointNavTheme.instructionRowTheme,
-                            remainingSteps = ui.remainingSteps,
-                        )
-                    }
-                }
-                // The street name floats above the sheet (FloatingStack), below your location arrow.
-                .withRoadNameView { _, _, _ -> }
-                // Only the bottom slot, which keeps its size, is Ferrostar's bottom view: the map
-                // is framed around it and nothing else, so nothing shifts the map.
-                .withProgressView { modifier, ui, _ ->
-                    SideEffect { guidedRoad = ui.currentStepRoadName }
-                    val segmentLeft = ui.progress?.durationRemaining?.seconds
-                    Box(modifier.fillMaxWidth().onGloballyPositioned { sheetTop = it.positionInWindow().y }) {
-                        Sheet(sheetInfo(state, segmentLeft, ui.progress?.distanceRemaining))
-                    }
-                }
-                .withCustomOverlayView { modifier ->
-                    gpsLine?.let { line ->
-                        Surface(
-                            Modifier.align(Alignment.CenterStart).padding(start = 8.dp).widthIn(max = 220.dp),
-                            shape = RoundedCornerShape(8.dp), color = Color(0xCC000000),
-                        ) { Text(line, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp)) }
-                    }
-                    // Same insets as Ferrostar's own overlay, so the stack lines up with the sheet.
-                    Box(modifier.fillMaxSize().onGloballyPositioned { overlayBottom = it.boundsInWindow().bottom }) {
-                        val lift = if (sheetTop.isNaN() || overlayBottom.isNaN()) 0.dp
-                        else with(density) { (overlayBottom - sheetTop).coerceAtLeast(0f).toDp() }
-                        FloatingStack(Modifier.align(Alignment.BottomCenter).padding(bottom = lift + 10.dp), roadName = guidedRoad, card = null)
-                    }
-                    RightButtons(modifier)
-                },
-            onTapExit = { confirmEnd = true },
-            // Ferrostar draws the segment being guided; this adds the rest of the trip.
-            mapContent = { _ ->
+        val routeColour = LocalRouteColour.current
+        val routeLine = remember(routeColour) {
+            RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = routeColour) } })
+        }
+        // Ferrostar's map only. The banner, buttons and bottom slot are Waypoint's: Ferrostar's
+        // own navigation screen adds a centre button that fights the follow camera.
+        Box(Modifier.fillMaxSize()) {
+            NavigationMapView(
+                baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else LocalDayMapStyle.current),
+                navigationMapState = mapState,
+                uiState = ui,
+                mapOptions = MapOptions(
+                    ornamentOptions = OrnamentOptions(
+                        isLogoEnabled = false,
+                        isAttributionEnabled = true,
+                        isCompassEnabled = false,
+                        isScaleBarEnabled = false,
+                        // "© OpenStreetMap contributors" stays visible above the bottom slot.
+                        padding = PaddingValues(bottom = sheetTopDp?.let { windowHeight - it } ?: 160.dp),
+                    ),
+                ),
+                routeOverlayBuilder = routeLine,
+            ) { _ ->
+                // Ferrostar draws the segment being guided; this adds the rest of the trip.
                 TripLayers(plan.trip, plan, null, dark, fromLeg = state.legIndex ?: 0, afterSegment = state.segmentIndex)
-            },
-        )
+            }
+            ui.visualInstruction?.let { instruction ->
+                InstructionsView(
+                    instructions = instruction,
+                    distanceToNextManeuver = ui.progress?.distanceToNextManeuver,
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                    theme = WaypointNavTheme.instructionRowTheme,
+                    remainingSteps = ui.remainingSteps,
+                )
+            }
+            gpsLine?.let { line ->
+                Surface(
+                    Modifier.align(Alignment.CenterStart).padding(start = 8.dp).widthIn(max = 220.dp),
+                    shape = RoundedCornerShape(8.dp), color = Color(0xCC000000),
+                ) { Text(line, color = Color.White, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(6.dp)) }
+            }
+            RightButtons(Modifier.statusBarsPadding().padding(end = 12.dp))
+            Column(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                FloatingStack(Modifier, roadName = ui.currentStepRoadName, card = null)
+                Box(Modifier.onGloballyPositioned { sheetTop = it.positionInWindow().y }) {
+                    Sheet(sheetInfo(state, ui.progress?.durationRemaining?.seconds, ui.progress?.distanceRemaining))
+                }
+            }
+        }
     } else {
         Box(Modifier.fillMaxSize()) {
             val focus = state.legIndex ?: state.atStop?.let { it.stopIndex + 1 }?.takeIf { it < plan.legs.size }
@@ -329,6 +293,7 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
                     state.atStop != null -> ({ ArrivalCard(session, state) })
                     seg is SegmentUi.TransitWait -> ({ TransitWaitCard(session, seg) })
                     seg is SegmentUi.TransitRide -> ({ TransitRideCard(session, seg) })
+                    seg is SegmentUi.Stuck -> ({ StuckCard(session, seg) })
                     seg is SegmentUi.Preparing -> ({
                         InfoCard {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -355,15 +320,6 @@ fun NavigationScreen(session: TripSession, music: MusicController, dark: Boolean
             dismissButton = { TextButton(onClick = { confirmEnd = false }) { Text("Keep going") } },
         )
     }
-    if (pickPlayer) PlayerPicker(music, onDismiss = { pickPlayer = false })
-    if (browseMusic && playerPkg != null) {
-        PlaylistPicker(
-            music.library, playerPkg, music.playerName(playerPkg) ?: "Music",
-            onDismiss = { browseMusic = false },
-            onPick = { browseMusic = false; music.play(it) },
-        )
-    }
-    if (explainAccess) MusicAccessDialog(onDismiss = { explainAccess = false })
 }
 
 /**
@@ -427,7 +383,7 @@ private fun remainingTargets(state: SessionState): List<OpenIn.Target> {
 
 /** Long-press on the music button: choose the player it opens. */
 @Composable
-private fun PlayerPicker(music: MusicController, onDismiss: () -> Unit) {
+internal fun PlayerPicker(music: MusicController, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val players = remember { music.installedPlayers() }
     AlertDialog(
@@ -449,7 +405,7 @@ private fun PlayerPicker(music: MusicController, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun MusicAccessDialog(onDismiss: () -> Unit) {
+internal fun MusicAccessDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -490,20 +446,32 @@ internal fun ArrivalCard(session: TripControls, state: SessionState) {
     InfoCard {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Icon(Icons.Filled.CheckCircle, null, tint = MaterialTheme.colorScheme.primary)
-            Text("Arrived at ${stop.place.label}", style = MaterialTheme.typography.titleMedium)
+            Text("Arrived at ${stop.place.label}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         if (nextLeg != null) {
-            Text(
-                "Next: ${ModeUi.label(nextLeg.mode)} ${Format.duration(nextLeg.duration)} to ${state.nextStopName}",
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(ModeUi.icon(nextLeg.mode), null, tint = ModeUi.tint(nextLeg.mode))
+                Column(Modifier.weight(1f)) {
+                    Text("Next: ${state.nextStopName}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "${ModeUi.label(nextLeg.mode)} · ${Format.duration(nextLeg.duration)}",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                (at.wait as? StopWait.Countdown)?.let { w ->
+                    // Labelled: "12:30" alone reads as a time of day.
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text("Starts in", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            Format.countdown(state.countdownLeft ?: (w.until - Clock.System.now())),
+                            style = MaterialTheme.typography.headlineMedium.merge(Numbers), fontWeight = FontWeight.Bold, color = NavColors.eta(),
+                        )
+                    }
+                }
+            }
         }
-        when (val w = at.wait) {
+        when (at.wait) {
             is StopWait.Countdown -> {
-                Text(
-                    "Continuing to ${state.nextStopName} in ${Format.countdown(state.countdownLeft ?: (w.until - Clock.System.now()))}",
-                    style = MaterialTheme.typography.headlineSmall.merge(Numbers), color = MaterialTheme.colorScheme.primary,
-                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = session::startNextLeg, Modifier.weight(1f)) { Text("Start now") }
                     OutlinedButton(onClick = session::pauseCountdown, Modifier.weight(1f)) { Text("Pause") }
@@ -516,6 +484,42 @@ internal fun ArrivalCard(session: TripControls, state: SessionState) {
                 }
             }
         }
+    }
+}
+
+/** Over the map while guiding, when your position can't be trusted. */
+@Composable
+internal fun GpsNotice(gps: app.waypoint.session.GpsStatus) {
+    if (gps == app.waypoint.session.GpsStatus.OK) return
+    val context = LocalContext.current
+    val off = gps == app.waypoint.session.GpsStatus.OFF
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.tertiaryContainer, shadowElevation = 4.dp) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(if (off) Icons.Filled.LocationOff else Icons.Filled.GpsNotFixed, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onTertiaryContainer)
+            Text(
+                if (off) "Location is switched off" else "Searching for GPS… the map shows where you last were",
+                Modifier.weight(1f).padding(horizontal = 12.dp),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            if (off) {
+                TextButton(onClick = {
+                    runCatching { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text("Turn on") }
+            }
+        }
+    }
+}
+
+/** A part of the trip that couldn't start; it's tried again by itself. */
+@Composable
+internal fun StuckCard(session: TripControls, seg: SegmentUi.Stuck) {
+    InfoCard {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Icon(Icons.Filled.CloudOff, null, tint = MaterialTheme.colorScheme.error)
+            Text("Couldn't get this part's route", style = MaterialTheme.typography.titleMedium)
+        }
+        Text("${seg.text} Waypoint keeps trying.", style = MaterialTheme.typography.bodyMedium)
+        Button(onClick = { session.confirm(UserAction.RETRY) }, Modifier.fillMaxWidth()) { Text("Try now") }
     }
 }
 
@@ -575,13 +579,22 @@ internal fun TripComplete(state: SessionState, onDone: () -> Unit) {
             Icon(Icons.Filled.CheckCircle, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
             Text("Trip complete", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "${plan.legs.size} stop${if (plan.legs.size == 1) "" else "s"} · ended at ${plan.trip.stops.last().place.label}",
-                style = MaterialTheme.typography.bodyMedium,
+                plan.trip.stops.last().place.label,
+                style = MaterialTheme.typography.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            val ended = (state.phase as? TripPhase.Finished)?.at
+            Text(
+                listOfNotNull(
+                    ended?.let { "Arrived ${Format.clock(it)}" },
+                    "${plan.legs.size} stops".takeIf { plan.legs.size > 1 },
+                    ended?.takeIf { it > plan.departAt && it - plan.departAt < 24.hours }?.let { Format.duration(it - plan.departAt) },
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodyMedium.merge(Numbers), color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val drives = plan.legs.flatMap { it.segments }.filterIsInstance<Segment.Drive>()
             if (drives.isNotEmpty()) {
                 Text(
-                    "Your drive times have updated the drive-time factor (Settings).",
+                    "Your drive time will make the next ETAs better.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )

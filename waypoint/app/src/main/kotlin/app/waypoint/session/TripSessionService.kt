@@ -16,6 +16,7 @@ import app.waypoint.WaypointApp
 import app.waypoint.graph
 import app.waypoint.trip.StopWait
 import app.waypoint.trip.TripPhase
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
@@ -35,12 +36,23 @@ class TripSessionService : LifecycleService() {
             stopSelf()
             return
         }
-        ServiceCompat.startForeground(
-            this, NOTIFICATION_ID, build(graph.session.state.value),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
-        )
+        try {
+            ServiceCompat.startForeground(
+                this, NOTIFICATION_ID, build(graph.session.state.value),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
+            )
+        } catch (e: RuntimeException) {
+            // Android can refuse (started from the background): the trip runs on without it while
+            // the app or the car screen is open.
+            android.util.Log.e("TripSessionService", "couldn't go to the foreground", e)
+            stopSelf()
+            return
+        }
         lifecycleScope.launch {
-            graph.session.state.collect { s ->
+            // Your position changes every couple of seconds; the notification only when it reads differently.
+            graph.session.state.distinctUntilChanged { a, b ->
+                a.plan == null == (b.plan == null) && a.phase == b.phase && a.segment == b.segment && a.plan?.arriveAt == b.plan?.arriveAt
+            }.collect { s ->
                 if (s.plan == null || s.phase is TripPhase.Finished) {
                     stopSelf()
                 } else if (canNotify()) {
@@ -75,6 +87,7 @@ class TripSessionService : LifecycleService() {
         }
         val text = when (val seg = s.segment) {
             is SegmentUi.TransitWait -> "Wait for the ${seg.ride.line} to ${seg.ride.headsign}"
+            is SegmentUi.Stuck -> seg.text + " Trying again…"
             is SegmentUi.TransitRide -> if (seg.getOffNext) "Get off at the next stop: ${seg.ride.alight.name}" else "Ride the ${seg.ride.line} to ${seg.ride.alight.name}"
             else -> s.plan?.arriveAt?.let { "Trip ETA ${app.waypoint.ui.Format.clock(it)}" } ?: ""
         }

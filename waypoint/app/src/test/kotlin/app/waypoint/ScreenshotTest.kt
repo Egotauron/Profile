@@ -6,6 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import app.waypoint.graph
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -16,6 +21,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -37,6 +44,7 @@ import androidx.compose.ui.layout.positionInWindow
 import app.waypoint.ui.ArrivalCard
 import app.waypoint.ui.FloatingRightButtons
 import app.waypoint.ui.BuilderViewModel
+import app.waypoint.ui.PlanState
 import app.waypoint.ui.LocalMapRendering
 import app.waypoint.ui.TimelineList
 import app.waypoint.ui.TransitRideCard
@@ -77,12 +85,14 @@ class ScreenshotTest {
         override fun confirm(action: UserAction) = Unit
     }
 
-    private fun shoot(name: String, dark: Boolean = false, content: @Composable () -> Unit) {
+    private fun shoot(name: String, dark: Boolean = false, before: () -> Unit = {}, content: @Composable () -> Unit) {
         rule.setContent {
             CompositionLocalProvider(LocalMapRendering provides false) {
                 WaypointTheme(dark = dark) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() } }
             }
         }
+        rule.waitForIdle()
+        before()
         rule.waitForIdle()
         val view = rule.activity.window.decorView.rootView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
@@ -107,6 +117,102 @@ class ScreenshotTest {
             it.showForPreview(plan.trip.copy(stops = emptyList(), name = null), null, plan.start)
         }
         shoot("0-home") { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** No route: the music player opened from the map, the buttons kept above it. */
+    @Test
+    fun homeMusicOpen() {
+        val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also {
+            it.showForPreview(plan.trip.copy(stops = emptyList(), name = null), null, plan.start)
+        }
+        shoot("0c-home-music-open", before = {
+            rule.onNode(
+                androidx.compose.ui.test.SemanticsMatcher("clicks to show music controls") {
+                    it.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsActions.OnClick) { null }?.label == "Show music controls"
+                },
+            ).performClick()
+        }) { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** One place to go: how long, Start, how to travel; the rest folded away. */
+    @Test
+    fun oneStop() = planner("1c-one-stop") { vm -> vm.showForPreview(single(), null, plan.start); vm.showStateForPreview(PlanState.Ready(singlePlan())) }
+
+    @Test
+    fun replanning() = planner("1d-replanning") { vm -> vm.showForPreview(single(), null, plan.start); vm.showStateForPreview(PlanState.Planning(singlePlan())) }
+
+    @Test
+    fun offline() = planner("1e-offline", dark = true) { vm ->
+        vm.showForPreview(single(), null, plan.start)
+        vm.showStateForPreview(PlanState.Failed("Couldn't plan this trip. No internet connection.", connection = true))
+    }
+
+    /** Stops in a roundabout order: a shorter one is offered. */
+    @Test
+    fun shorterOrder() = planner("1f-shorter-order") { vm ->
+        val s = plan.trip.stops.map { it.copy(leaveVehicle = false) }
+        vm.showForPreview(plan.trip.copy(stops = listOf(s[4], s[0], s[3], s[1], s.last())), null, plan.start)
+        vm.showStateForPreview(PlanState.Planning())
+    }
+
+    private fun single() = plan.trip.copy(name = null, stops = plan.trip.stops.take(1).map { it.copy(continuation = null, stay = null) }, time = app.waypoint.trip.TimeConstraint.LeaveNow)
+    private fun singlePlan() = plan.copy(trip = single(), legs = plan.legs.take(1))
+    private fun planner(name: String, dark: Boolean = false, show: (BuilderViewModel) -> Unit) {
+        val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also(show)
+        shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** When something's wrong on the way: GPS lost, location off, a part that couldn't start; and undo. */
+    @Test
+    fun notices() = shoot("20-notices") {
+        val controls = object : app.waypoint.session.TripControls {
+            override fun startNextLeg() = Unit
+            override fun skipNextStop() = Unit
+            override fun pauseCountdown() = Unit
+            override fun confirm(action: app.waypoint.session.UserAction) = Unit
+        }
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            app.waypoint.ui.GpsNotice(app.waypoint.session.GpsStatus.SEARCHING)
+            app.waypoint.ui.GpsNotice(app.waypoint.session.GpsStatus.OFF)
+            app.waypoint.ui.StuckCard(controls, app.waypoint.session.SegmentUi.Stuck("No internet connection."))
+            app.waypoint.ui.UndoBar("Trip closed") {}
+        }
+    }
+
+    /** No route, drive view: following you, the arrow low on the screen, the toggle lit. */
+    @Test
+    fun homeDriveView() {
+        val application = ApplicationProvider.getApplicationContext<android.app.Application>()
+        application.graph.settings.update { it.copy(driveView = true) }
+        val vm = BuilderViewModel(application).also {
+            it.showForPreview(plan.trip.copy(stops = emptyList(), name = null), null, plan.start, heading = 30.0)
+        }
+        try {
+            shoot("0d-home-drive-view") { TripBuilderScreen(vm, dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+        } finally {
+            application.graph.settings.update { it.copy(driveView = false) }
+        }
+    }
+
+    /** The planner dragged down: just the route summary with Start, the rest is map. */
+    @Test
+    fun tripBuilderCollapsed() = shoot("1b-trip-builder-collapsed", before = {
+        rule.onNode(androidx.compose.ui.test.hasContentDescription("Drag handle", substring = true, ignoreCase = true))
+            .performTouchInput { swipeDown() }
+    }) {
+        TripBuilderScreen(builderVm(), dark = false, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {})
+    }
+
+    /** A long-pressed point. */
+    @Test
+    fun droppedPin() = shoot("16-dropped-pin") {
+        Box(Modifier.fillMaxSize()) {
+            TripMap(Modifier.fillMaxSize(), plan.trip, plan, plan.start, dark = false)
+            app.waypoint.ui.DroppedPinCard(
+                app.waypoint.trip.Place(latLng = app.waypoint.trip.LatLng(51.4836, -0.1772), label = "406 King's Road", address = "Chelsea, London, SW10 0DB"),
+                Modifier.align(Alignment.TopCenter).padding(12.dp), onAddStop = {}, onStart = {}, onClose = {},
+            )
+        }
     }
 
     @Test
@@ -179,7 +285,7 @@ class ScreenshotTest {
                 )
             }
             Column(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                app.waypoint.ui.SoundButton(muted = false) {}
+                app.waypoint.ui.SoundButton(app.waypoint.session.VoiceMode.ON) {}
                 app.waypoint.ui.MusicButton(null, open = true, onToggle = {}, onLongPress = {})
             }
             Column(Modifier.align(Alignment.BottomCenter).padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -256,9 +362,61 @@ class ScreenshotTest {
             Text("On a call", style = MaterialTheme.typography.labelLarge)
             app.waypoint.ui.BottomSlot(sheet = { Sheet() }) { m ->
                 app.waypoint.ui.LiveCallPanel(ongoing, photo = null, hasNotificationAccess = true, onAnswer = {}, onDecline = {}, onHangUp = {},
-                    onOpen = {}, onAllowAccess = {}, modifier = m)
+                    onOpen = {}, onAllowAccess = {}, modifier = m, output = app.waypoint.calls.AudioOutput.BLUETOOTH, onOutput = {})
             }
         }
+    }
+
+    /** Settings: opening Waypoint when the car's Bluetooth connects, and choosing the device. */
+    @Test
+    fun openOnConnect() = shoot("17-open-on-connect") {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+            app.waypoint.ui.OpenOnConnectRow(null, linked = true, onChoose = {}, onTurnOff = {})
+            app.waypoint.ui.OpenOnConnectRow(app.waypoint.bluetooth.OpenOnConnect("AA:BB:CC:DD:EE:FF", "VW Golf"), linked = true, onChoose = {}, onTurnOff = {})
+            Text("Open Waypoint when…", style = MaterialTheme.typography.headlineSmall)
+            app.waypoint.ui.PairedDeviceList(
+                listOf(
+                    app.waypoint.bluetooth.BluetoothLaunch.Paired("VW Golf", "AA", car = true),
+                    app.waypoint.bluetooth.BluetoothLaunch.Paired("AirPods Pro", "BB", car = false),
+                    app.waypoint.bluetooth.BluetoothLaunch.Paired("Kitchen speaker", "CC", car = false),
+                ),
+            ) {}
+        }
+    }
+
+    private val sampleFavourites = listOf(
+        app.waypoint.data.Favourite("h", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.48, -0.18), "406A King's Road", "Chelsea, London SW10"), null, "Home"),
+        app.waypoint.data.Favourite("w", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.51, -0.08), "Office", "1 Poultry, London EC2R"), null, "Work"),
+        app.waypoint.data.Favourite("g", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.49, -0.17), "The Climbing Hangar", "Parsons Green, London"), null, "Climbing", quick = true),
+        app.waypoint.data.Favourite("p", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.50, -0.19), "Dishoom", "Kensington, London W8"), null, "Food & drink"),
+        app.waypoint.data.Favourite("m", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.52, -0.11), "Mum", "Islington, London N1"), null, "Family"),
+        app.waypoint.data.Favourite("s", app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(51.53, -0.12), "Corner shop", "Upper St, London N1"), null, null),
+    )
+
+    /** No route planned: the quick buttons (Home, Work, your third) and a favourite tapped on the map. */
+    @Test
+    fun favouritesOnTheMap() = shoot("18-favourites-map") {
+        Box(Modifier.fillMaxSize()) {
+            TripMap(Modifier.fillMaxSize(), null, null, null, dark = false)
+            Column(Modifier.padding(top = 56.dp)) {
+                app.waypoint.ui.QuickButtons(sampleFavourites, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+                Spacer(Modifier.height(12.dp))
+                app.waypoint.ui.QuickButtons(sampleFavourites.drop(2).map { it.copy(quick = false) }, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+            }
+            app.waypoint.ui.FavouriteCard(sampleFavourites[3], Modifier.align(Alignment.BottomCenter).padding(12.dp), onDirections = {}, onEdit = {}, onClose = {})
+        }
+    }
+
+    /** Saved › Places: favourites by category, Home and Work first. */
+    @Test
+    fun savedPlacesByCategory() {
+        val application = ApplicationProvider.getApplicationContext<android.app.Application>()
+        kotlinx.coroutines.runBlocking {
+            for (f in sampleFavourites) application.graph.repo.saveFavourite(f.place, category = f.category)
+            application.graph.repo.setQuick(app.waypoint.data.Repository.placeKey(sampleFavourites[2].place))
+        }
+        val vm = BuilderViewModel(application)
+        shoot("19-saved-places", before = { rule.onNodeWithText("Places").performClick() }) { app.waypoint.ui.SavedScreen(vm) {} }
     }
 
     /** Calls open, as laid out on the map: the street name and buttons stay where they were. */
@@ -271,7 +429,7 @@ class ScreenshotTest {
         Box(Modifier.fillMaxSize()) {
             TripMap(Modifier.fillMaxSize(), plan.trip, plan, plan.start, dark = false)
             FloatingRightButtons(panelTop, Modifier.padding(end = 12.dp)) {
-                app.waypoint.ui.SoundButton(muted = false) {}
+                app.waypoint.ui.SoundButton(app.waypoint.session.VoiceMode.ON) {}
                 app.waypoint.ui.MusicButton(null, open = false, onToggle = {}, onLongPress = {})
                 app.waypoint.ui.CallButton(live = false, open = true) {}
             }
@@ -279,8 +437,46 @@ class ScreenshotTest {
                 Column(Modifier.onGloballyPositioned { panelTop = it.positionInWindow().y }) { app.waypoint.ui.RoadNamePill("King's Road") }
                 app.waypoint.ui.BottomSlot(sheet = { Sheet() }) { m ->
                     app.waypoint.ui.CallPanel(people, hasContactsAccess = true, whatsAppInstalled = true, appIcon = null, photo = { null },
-                        onAllowContacts = {}, onCall = {}, modifier = m)
+                        onAllowContacts = {}, onCall = {}, modifier = m, onLastAttempt = {})
                 }
+            }
+        }
+    }
+
+    /** A transit leg's three routes in the builder, the chosen one highlighted. */
+    @Test
+    fun transitOptions() = shoot("14-transit-options") {
+        val leg = plan.legs.first { l -> l.segments.any { it is Segment.TransitRide } }
+        val rides = leg.segments.filterIsInstance<Segment.TransitRide>()
+        val walks = leg.segments.filterIsInstance<Segment.Walk>()
+        val mine = app.waypoint.trip.LegOption(leg.mode, leg.departAt, leg.arriveAt, leg.segments)
+        val one = rides.first()
+        val bus14 = mine.copy(
+            arriveAt = leg.arriveAt + 4.minutes,
+            segments = listOf(walks.first(), one.copy(line = "14", arriveAt = one.arriveAt + 14.minutes), walks.last()),
+        )
+        val tube = mine.copy(
+            arriveAt = leg.arriveAt - 3.minutes,
+            segments = listOf(walks.first(), one.copy(line = "Piccadilly", vehicle = app.waypoint.trip.TransitVehicle.SUBWAY), walks.last()),
+        )
+        val withOptions = leg.copy(transitOptions = listOf(tube, mine, bus14))
+        Column(Modifier.fillMaxSize().padding(16.dp)) {
+            androidx.compose.material3.Card {
+                Column(Modifier.padding(12.dp)) { app.waypoint.ui.TransitOptions(withOptions) {} }
+            }
+        }
+    }
+
+    /** Settings, Appearance: Ocean with an orange route (light), and the preview in Berry (dark). */
+    @Test
+    fun appearance() = shoot("15-appearance") {
+        val chosen = app.waypoint.data.AppSettings(palette = app.waypoint.data.AccentPalette.OCEAN, routeColour = app.waypoint.data.RouteColour.ORANGE)
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            WaypointTheme(dark = false, palette = chosen.palette, route = chosen.routeColour) {
+                Surface(color = MaterialTheme.colorScheme.background) { app.waypoint.ui.AppearanceSettings(chosen) {} }
+            }
+            WaypointTheme(dark = true, palette = app.waypoint.data.AccentPalette.BERRY, route = app.waypoint.data.RouteColour.GREEN) {
+                app.waypoint.ui.AppearancePreview()
             }
         }
     }

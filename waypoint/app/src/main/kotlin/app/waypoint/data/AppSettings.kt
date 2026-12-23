@@ -18,10 +18,13 @@ import kotlinx.serialization.json.Json
 /** Everything on the Settings screen (spec §6.7). */
 @Serializable
 data class AppSettings(
-    /** Stadia Maps free key (non-commercial). Empty = the public FOSSGIS Valhalla server. */
-    val stadiaApiKey: String = BuildConfig.STADIA_API_KEY,
-    /** TfL Unified API key; optional (raises the 50 requests/minute anonymous limit). */
-    val tflAppKey: String = BuildConfig.TFL_APP_KEY,
+    /**
+     * Your own Stadia Maps key, typed in Settings. Empty = the key built into the app
+     * ([BuildConfig.STADIA_API_KEY]), or the public FOSSGIS Valhalla server if there's none.
+     */
+    val stadiaApiKey: String = "",
+    /** Your own TfL Unified API key. Empty = the built-in one, or anonymous (50 requests/minute). */
+    val tflAppKey: String = "",
     val defaultContinuation: Continuation = Continuation.Auto,
     val defaultStay: Duration = Duration.ZERO,
     val defaultParkingTime: Duration = 5.minutes,
@@ -31,8 +34,12 @@ data class AppSettings(
     val avoidFerries: Boolean = false,
     /** Your car meets the ULEZ standards (most petrol cars from 2006 and diesels from 2015 do). */
     val ulezCompliantCar: Boolean = true,
-    val units: DistanceUnits = DistanceUnits.MILES,
+    /** Miles where the phone's region uses them (UK, US, Liberia, Myanmar), otherwise km. */
+    val units: DistanceUnits = defaultUnits(),
+    /** Older on/off voice switch; off still wins (see [voice]). */
     val voiceGuidance: Boolean = true,
+    /** On, quiet (road changes only) or off. */
+    val voiceMode: app.waypoint.session.VoiceMode = app.waypoint.session.VoiceMode.ON,
     /** Read the Auto countdowns out ("Continuing to the Ashmolean in 2 minutes"). */
     val speakCountdowns: Boolean = true,
     /** Package of the player the music chip opens when nothing is playing. */
@@ -42,12 +49,34 @@ data class AppSettings(
     val tripStartPlaylist: app.waypoint.music.PlaylistChoice? = null,
     /** Developer option: move along the route instead of using GPS. */
     val simulateLocation: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val palette: AccentPalette = AccentPalette.PINE,
+    val routeColour: RouteColour = RouteColour.BLUE,
+    val dayMap: DayMap = DayMap.LIBERTY,
     /** Tilted (3D) view while following you on the navigation map; flat when off. */
     val tiltedMap: Boolean = true,
+    /**
+     * The map before a route in drive view (its toggle is on the map): following you, turned to
+     * your direction and tilted, like the navigation map.
+     */
+    val driveView: Boolean = false,
+    /** The screen stays on whenever Waypoint is open, not only while navigating. */
+    val keepScreenOn: Boolean = false,
     /** A line of GPS details on the navigation map, for diagnosing map jumps. */
     val showGpsDetails: Boolean = false,
+    /** Open Waypoint when this Bluetooth device (your car) connects; null: don't. */
+    val openOnConnect: app.waypoint.bluetooth.OpenOnConnect? = null,
 ) {
-    val usesStadia: Boolean get() = stadiaApiKey.isNotBlank()
+    /** The Stadia key in use: yours, else the built-in one. Never shown in Settings. */
+    val effectiveStadiaKey: String get() = stadiaApiKey.trim().ifBlank { BuildConfig.STADIA_API_KEY }
+    val effectiveTflKey: String get() = tflAppKey.trim().ifBlank { BuildConfig.TFL_APP_KEY }
+    val usesStadia: Boolean get() = effectiveStadiaKey.isNotBlank()
+
+    /** The navigation voice: off when either switch says so. */
+    val voice: app.waypoint.session.VoiceMode
+        get() = if (!voiceGuidance) app.waypoint.session.VoiceMode.OFF else voiceMode
+
+    fun withVoice(mode: app.waypoint.session.VoiceMode) = copy(voiceMode = mode, voiceGuidance = mode != app.waypoint.session.VoiceMode.OFF)
 
     fun plannerSettings(): PlannerSettings = PlannerSettings(
         defaultParkingTime = defaultParkingTime,
@@ -58,14 +87,30 @@ data class AppSettings(
             avoidMotorways = avoidMotorways,
             avoidFerries = avoidFerries,
             distanceUnits = units,
-            language = "en-GB",
+            language = voiceLanguage(),
         ),
     )
 }
 
+/** Miles in the UK, the US, Liberia and Myanmar; kilometres everywhere else. */
+fun defaultUnits(region: String = java.util.Locale.getDefault().country): DistanceUnits =
+    if (region.uppercase() in setOf("GB", "US", "LR", "MM")) DistanceUnits.MILES else DistanceUnits.KILOMETERS
+
+/**
+ * Spoken and written directions in the phone's language ("it-IT", "de-DE"…). Valhalla falls back
+ * to English for languages it doesn't have.
+ */
+fun voiceLanguage(locale: java.util.Locale = java.util.Locale.getDefault()): String =
+    locale.toLanguageTag().takeIf { locale.language.isNotEmpty() && it != "und" } ?: "en-GB"
+
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
-    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        // A choice this version doesn't know goes back to its default, instead of resetting every setting.
+        coerceInputValues = true
+    }
     private val _settings = MutableStateFlow(load())
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
     val current: AppSettings get() = _settings.value

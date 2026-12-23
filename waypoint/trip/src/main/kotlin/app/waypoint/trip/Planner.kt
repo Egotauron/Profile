@@ -79,7 +79,7 @@ class TripPlanner(
         firstGuess: Instant,
         timetabled: Boolean,
     ): Instant {
-        suspend fun arrivalIfLeaving(at: Instant): Instant? = runCatching {
+        suspend fun arrivalIfLeaving(at: Instant): Instant? = runCatchingUnlessCancelled {
             planForward(trip.copy(time = TimeConstraint.DepartAt(at)), start, now, vehicles).arriveAt
         }.getOrNull()
 
@@ -161,8 +161,10 @@ class TripPlanner(
     /**
      * Re-plans the time-sensitive legs from [fromLeg] onwards (transit), shifting the
      * others, when a leg starts earlier or later than planned (spec §4.1 "Re-planning").
+     * [position]: where you are, when [fromLeg] is already under way (a missed bus is re-planned
+     * from the stop you're standing at, not from where the leg began).
      */
-    suspend fun retime(plan: Plan, fromLeg: Int, departAt: Instant, now: Instant): Plan {
+    suspend fun retime(plan: Plan, fromLeg: Int, departAt: Instant, now: Instant, position: LatLng? = null): Plan {
         val s = settings()
         val ctx = Ctx(plan.trip, s, calibration())
         val legs = plan.legs.toMutableList()
@@ -170,12 +172,12 @@ class TripPlanner(
         for (k in fromLeg..legs.lastIndex) {
             val old = legs[k]
             val stop = plan.trip.stops[k]
-            val from = if (k == 0) plan.start else endpoint(plan.trip.stops[k - 1], legs[k - 1].mode)
+            val from = if (k == fromLeg && position != null) position
+            else if (k == 0) plan.start else endpoint(plan.trip.stops[k - 1], legs[k - 1].mode)
             val to = endpoint(stop, old.mode)
             val replanned: LegOption? = when (old.mode) {
-                TravelMode.TRANSIT -> runCatching {
-                    transitOption(from, to, clock, allowedTransit(plan.trip.modeTo(stop)), forFastest = false)
-                }.getOrNull()
+                TravelMode.TRANSIT ->
+                    transitOption(from, to, clock, allowedTransit(plan.trip.modeTo(stop)), forFastest = false, preferred = stop.transitRoute).option
                 else -> null
             }
             legs[k] = if (replanned != null) {
@@ -311,8 +313,11 @@ class TripPlanner(
                 streetOption(ctx, choice.mode, route, departAt, stop, ignored, ctx.avoidChargeZone(choice))
             }
             TravelMode.TRANSIT -> {
-                transitOption(position, target, departAt, choice.transit, forFastest = false)
-                    ?: walkFallback(ctx, position, target, departAt, stop, Warning.NO_TRANSIT_MATCH)
+                val answer = transitOption(position, target, departAt, choice.transit, forFastest = false, preferred = stop.transitRoute)
+                answer.option ?: walkFallback(
+                    ctx, position, target, departAt, stop,
+                    if (answer.unreachable) Warning.TRANSIT_UNREACHABLE else Warning.NO_TRANSIT_MATCH,
+                )
             }
         }
     }
@@ -350,12 +355,14 @@ class TripPlanner(
             }
         }
         if (candidates.isEmpty()) throw PlanningException("Fastest has no modes switched on for ${stop.place.label}")
+        var transitUnreachable = false
 
         val results: List<Pair<TravelMode, Result<LegOption?>>> = candidates.map { mode ->
             async {
-                mode to runCatching {
+                mode to runCatchingUnlessCancelled {
                     when (mode) {
-                        TravelMode.TRANSIT -> transitOption(position, stop.place.latLng, departAt, options.transit, forFastest = true)
+                        TravelMode.TRANSIT -> transitOption(position, stop.place.latLng, departAt, options.transit, forFastest = true, preferred = stop.transitRoute)
+                            .also { transitUnreachable = it.unreachable }.option
                         else -> {
                             val target = endpoint(stop, mode)
                             val r = routes.route(RouteRequest(mode, listOf(position, target), ctx.options(mode, choice)))
@@ -374,7 +381,7 @@ class TripPlanner(
             )
         val extraWarnings = buildList {
             if (TravelMode.TRANSIT in candidates && results.none { it.first == TravelMode.TRANSIT && it.second.getOrNull() != null }) {
-                add(Warning.NO_TRANSIT_MATCH)
+                add(if (transitUnreachable) Warning.TRANSIT_UNREACHABLE else Warning.NO_TRANSIT_MATCH)
             }
         }
         best.toLeg(fromId, stop.id, chosenByFastest = true).copy(
@@ -438,9 +445,17 @@ class TripPlanner(
         is ModeChoice.Fastest -> choice.options.transit
     }
 
+    /** A transit journey, or none; [unreachable] when the timetable service didn't answer. */
+    private class TransitAnswer(val option: LegOption?, val unreachable: Boolean = false)
+
     /**
      * One transit request with alternatives, filtered to the allowed vehicles. Walk-only answers
      * don't count as transit for Fastest (the walk candidate covers them).
+     *
+     * Journeys taking the same lines are one route (the earliest kept); up to
+     * [MAX_TRANSIT_OPTIONS] routes are offered, earliest arrival first, in [LegOption.transitOptions].
+     * The route you picked ([preferred]) is used while it's offered, else the earliest arrival.
+     * Walking all the way is only offered when there's no ride at all.
      */
     private suspend fun transitOption(
         from: LatLng,
@@ -448,16 +463,24 @@ class TripPlanner(
         departAt: Instant,
         allowed: Set<TransitVehicle>,
         forFastest: Boolean,
-    ): LegOption? {
-        val provider = transit ?: return null
+        preferred: String? = null,
+    ): TransitAnswer {
+        val provider = transit ?: return TransitAnswer(null)
         val itineraries = try {
             provider.plan(from, to, departAt)
         } catch (e: ProviderException) {
-            return null
+            return TransitAnswer(null, unreachable = e.isServiceUnreachable())
         }
-        val ok = itineraries.filter { allowed.containsAll(it.vehicles) && !(forFastest && it.vehicles.isEmpty()) }
-        val best = ok.minByOrNull { it.arriveAt } ?: return null
-        return LegOption(TravelMode.TRANSIT, minOf(departAt, best.departAt), best.arriveAt, best.segments)
+        val routes = itineraries
+            .filter { allowed.containsAll(it.vehicles) && !(forFastest && it.vehicles.isEmpty()) }
+            .sortedBy { it.arriveAt }
+            .distinctBy { transitRoute(it.segments) }
+            .let { all -> all.filter { it.vehicles.isNotEmpty() }.ifEmpty { all } }
+        if (routes.isEmpty()) return TransitAnswer(null)
+        val chosen = routes.firstOrNull { preferred != null && transitRoute(it.segments) == preferred } ?: routes.first()
+        val shown = routes.take(MAX_TRANSIT_OPTIONS).let { top -> if (chosen in top) top else top.dropLast(1) + chosen }
+        fun option(it: TransitItinerary) = LegOption(TravelMode.TRANSIT, minOf(departAt, it.departAt), it.arriveAt, it.segments)
+        return TransitAnswer(option(chosen).copy(transitOptions = shown.map(::option)))
     }
 
     /** When transit has nothing that fits, the leg is shown on foot with a warning. */
@@ -484,16 +507,22 @@ class TripPlanner(
 }
 
 fun LegOption.toLeg(fromStopId: String?, toStopId: String, chosenByFastest: Boolean): Leg =
-    Leg(fromStopId, toStopId, mode, departAt, arriveAt, segments, warnings, chosenByFastest = chosenByFastest)
+    Leg(fromStopId, toStopId, mode, departAt, arriveAt, segments, warnings, chosenByFastest = chosenByFastest, transitOptions = transitOptions)
 
-/** Moves a leg (and its transit rides) to a new departure time without re-routing it. */
+/** How many public transport routes a leg offers to choose from. */
+const val MAX_TRANSIT_OPTIONS = 3
+
+/** Moves a leg (and its transit rides and options) to a new departure time without re-routing it. */
 fun Leg.shiftedTo(newDepart: Instant): Leg {
     val delta = newDepart - departAt
     return copy(
         departAt = newDepart,
         arriveAt = arriveAt + delta,
-        segments = segments.map { seg ->
-            if (seg is Segment.TransitRide) seg.copy(departAt = seg.departAt + delta, arriveAt = seg.arriveAt + delta) else seg
-        },
+        segments = segments.shifted(delta),
+        transitOptions = transitOptions.map { it.copy(departAt = it.departAt + delta, arriveAt = it.arriveAt + delta, segments = it.segments.shifted(delta)) },
     )
+}
+
+private fun List<Segment>.shifted(delta: Duration): List<Segment> = map { seg ->
+    if (seg is Segment.TransitRide) seg.copy(departAt = seg.departAt + delta, arriveAt = seg.arriveAt + delta) else seg
 }

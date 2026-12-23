@@ -1,5 +1,7 @@
 package app.waypoint.ui
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,6 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Close
@@ -81,17 +84,16 @@ import kotlin.time.Instant
 // the right, the street you're on just above a bottom sheet with the ETA, and a media panel.
 
 object NavColors {
-    val Banner = Color(0xFF1E8E3E)
-    val BannerDark = Color(0xFF0D652D)
-    val EtaLight = Color(0xFF188038)
-    val EtaDark = Color(0xFF81C995)
-
     /** Follows the app theme (dark map at night), not just the phone setting. */
     @Composable
     fun isDark(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
+    /** The instruction banner, in the chosen palette (Settings, Appearance). */
     @Composable
-    fun eta(): Color = if (isDark()) EtaDark else EtaLight
+    fun banner(): Color = LocalAccent.current.banner
+
+    @Composable
+    fun eta(): Color = LocalAccent.current.eta
 }
 
 /** Ferrostar's instruction banner, painted Google-green with white text. */
@@ -105,7 +107,7 @@ object WaypointNavTheme : NavigationUITheme {
             override val iconTintColor: Color
                 @Composable get() = Color.White
             override val backgroundColor: Color
-                @Composable get() = if (NavColors.isDark()) NavColors.BannerDark else NavColors.Banner
+                @Composable get() = NavColors.banner()
         }
     override val roadNameViewTheme: RoadNameViewTheme
         @Composable get() = DefaultRoadNameViewTheme
@@ -247,17 +249,20 @@ fun RoundMapButton(label: String, onClick: () -> Unit, onLongClick: (() -> Unit)
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
-        modifier = Modifier.size(56.dp).clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.size(56.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }
 }
 
 @Composable
-fun SoundButton(muted: Boolean, onToggle: () -> Unit) {
-    RoundMapButton(if (muted) "Unmute voice" else "Mute voice", onToggle) {
-        Icon(if (muted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, null)
+fun SoundButton(mode: app.waypoint.session.VoiceMode, onToggle: () -> Unit) {
+    val (label, icon) = when (mode) {
+        app.waypoint.session.VoiceMode.ON -> "Voice on. Tap for road changes only" to Icons.AutoMirrored.Filled.VolumeUp
+        app.waypoint.session.VoiceMode.QUIET -> "Voice: road changes only. Tap to mute" to Icons.AutoMirrored.Filled.VolumeDown
+        app.waypoint.session.VoiceMode.OFF -> "Voice off. Tap to turn on" to Icons.AutoMirrored.Filled.VolumeOff
     }
+    RoundMapButton(label, onToggle) { Icon(icon, null) }
 }
 
 /** Shows your player's app icon; tap for the media panel, long-press to pick the default player. */

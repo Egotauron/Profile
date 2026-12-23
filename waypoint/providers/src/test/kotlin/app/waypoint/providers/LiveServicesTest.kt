@@ -20,6 +20,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlinx.coroutines.runBlocking
+import app.waypoint.trip.Geo
 import org.junit.Assume.assumeTrue
 
 /**
@@ -48,6 +49,31 @@ class LiveServicesTest {
             RouteRequest(TravelMode.DRIVE, listOf(chelsea, LatLng(51.5265, -0.0780)), RouteOptions(excludePolygons = listOf(London.congestionChargeZone))),
         )
         assertTrue(result.exclusionsIgnored)
+    }
+
+    @Test
+    fun photonPutsANumberedAddressAtItsNumber() = runBlocking {
+        live()
+        val top = PhotonPlaceProvider().search("406A Kings Road", chelsea, 5).first()
+        println("406A Kings Road -> ${top.label} (${top.address}) at ${top.latLng}")
+        assertEquals("406A King's Road", top.label)
+        assertTrue(Geo.distanceMeters(top.latLng, LatLng(51.4836, -0.1772)) < 60, "at no. 406 King's Road")
+    }
+
+    @Test
+    fun walkingDirectionsNameThePavementsStreet() = runBlocking {
+        live()
+        val walk = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint.FOSSGIS).route(
+            app.waypoint.trip.RouteRequest(
+                app.waypoint.trip.TravelMode.WALK,
+                listOf(LatLng(51.4868, -0.1790), LatLng(51.4836, -0.1772)),
+                app.waypoint.trip.RouteOptions(language = "en-GB"),
+            ),
+        ).legs.single()
+        val json = walk.osrmRouteJson
+        val said = Regex("\"announcement\":\"([^\"]+)\"").findAll(json).map { it.groupValues[1] }.toList()
+        println("Voice: " + said.joinToString(" | "))
+        assertTrue(said.any { "Park Walk" in it && "the walkway" !in it.substringAfter("Then", "") }, "the pavement is called Park Walk")
     }
 
     @Test

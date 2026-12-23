@@ -23,6 +23,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -38,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import app.waypoint.BuildConfig
 import app.waypoint.graph
 import app.waypoint.music.MusicController
 import app.waypoint.music.TripStartMusic
@@ -50,7 +52,7 @@ import kotlin.time.Duration.Companion.minutes
 
 /** Settings (spec §6.7). */
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onLicences: () -> Unit = {}, onBack: () -> Unit) {
     val context = LocalContext.current
     val graph = context.graph
     val s by graph.settings.settings.collectAsState()
@@ -72,21 +74,27 @@ fun SettingsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Section("Routing") {
-                var stadia by remember { mutableStateOf(s.stadiaApiKey) }
-                OutlinedTextField(
-                    stadia, { stadia = it; update { st -> st.copy(stadiaApiKey = it.trim()) } },
-                    label = { Text("Stadia Maps API key") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
-                Text(
-                    if (s.usesStadia) "Routing with Stadia Maps (free plan, non-commercial)."
-                    else "No key: routing with the public FOSSGIS Valhalla server (fair use; can't avoid the charge zone).",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                var tfl by remember { mutableStateOf(s.tflAppKey) }
-                OutlinedTextField(
-                    tfl, { tfl = it; update { st -> st.copy(tflAppKey = it.trim()) } },
-                    label = { Text("TfL app key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                )
+                // Your own keys: for your personal build. The Play Store build uses the built-in ones only.
+                if (!BuildConfig.STORE_BUILD) {
+                    var stadia by remember { mutableStateOf(s.stadiaApiKey) }
+                    OutlinedTextField(
+                        stadia, { stadia = it; update { st -> st.copy(stadiaApiKey = it.trim()) } },
+                        label = { Text("Your own Stadia Maps API key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        when {
+                            s.stadiaApiKey.isNotBlank() -> "Routing and search with Stadia Maps, using your key."
+                            s.usesStadia -> "Routing and search with Stadia Maps, built in. No key needed."
+                            else -> "No key: routing with the public FOSSGIS Valhalla server (fair use; can't avoid the charge zone)."
+                        },
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    var tfl by remember { mutableStateOf(s.tflAppKey) }
+                    OutlinedTextField(
+                        tfl, { tfl = it; update { st -> st.copy(tflAppKey = it.trim()) } },
+                        label = { Text("Your own TfL app key (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 Toggle("Avoid tolls", s.avoidTolls) { v -> update { it.copy(avoidTolls = v) } }
                 Toggle("Avoid motorways", s.avoidMotorways) { v -> update { it.copy(avoidMotorways = v) } }
                 Toggle("Avoid ferries", s.avoidFerries) { v -> update { it.copy(avoidFerries = v) } }
@@ -137,8 +145,37 @@ fun SettingsScreen(onBack: () -> Unit) {
                 OutlinedButton(onClick = graph::resetCalibration) { Text("Reset to starting factors") }
             }
 
+            Section("Appearance") {
+                AppearanceSettings(s) { change -> update(change) }
+                Toggle("Tilted (3D) map while navigating", s.tiltedMap) { v -> update { it.copy(tiltedMap = v) } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Keep the screen on")
+                        Text(
+                            if (s.keepScreenOn) "On whenever Waypoint is open, with or without a route."
+                            else "Only while navigating.",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(s.keepScreenOn, { v -> update { it.copy(keepScreenOn = v) } })
+                }
+            }
+
+            Section("Open automatically") {
+                OpenOnConnectSettings(s.openOnConnect) { device -> update { it.copy(openOnConnect = device) } }
+            }
+
             Section("Voice and music") {
-                Toggle("Voice guidance", s.voiceGuidance) { v -> update { it.copy(voiceGuidance = v) } }
+                Text("Voice guidance", style = MaterialTheme.typography.bodyLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((mode, label) in listOf(
+                        app.waypoint.session.VoiceMode.ON to "On",
+                        app.waypoint.session.VoiceMode.QUIET to "Road changes only",
+                        app.waypoint.session.VoiceMode.OFF to "Off",
+                    )) {
+                        FilterChip(selected = s.voice == mode, onClick = { update { it.withVoice(mode) } }, label = { Text(label) })
+                    }
+                }
                 Toggle("Speak Auto countdowns", s.speakCountdowns) { v -> update { it.copy(speakCountdowns = v) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -203,16 +240,25 @@ fun SettingsScreen(onBack: () -> Unit) {
 
             Section("Testing") {
                 Toggle("Simulate location (follow the route without moving)", s.simulateLocation) { v -> update { it.copy(simulateLocation = v) } }
-                Toggle("Tilted (3D) map while navigating", s.tiltedMap) { v -> update { it.copy(tiltedMap = v) } }
                 Toggle("Show GPS details on the navigation map", s.showGpsDetails) { v -> update { it.copy(showGpsDetails = v) } }
             }
 
-            Section("Updates") {
+            // The Play version updates through Play: Play doesn't allow apps to update themselves.
+            if (!app.waypoint.BuildConfig.STORE_BUILD) Section("Updates") {
                 Text(
                     "Version ${app.waypoint.BuildConfig.VERSION_NAME}. New versions are published as an APK on GitHub; download it and open it to update.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 OutlinedButton(onClick = { openUri(context, LATEST_APK_PAGE) }) { Text("Get the latest version") }
+            }
+
+            Section("About") {
+                Text(
+                    "Waypoint ${app.waypoint.BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(onClick = onLicences) { Text("Open-source licences") }
+                OutlinedButton(onClick = { openUri(context, PRIVACY_POLICY) }) { Text("Privacy policy") }
             }
 
             Text(
@@ -260,6 +306,9 @@ private fun DurationRow(label: String, value: Duration, options: List<Duration>,
         )
     }
 }
+
+/** Waypoint's privacy policy (waypoint/PRIVACY.md), also linked from the Play listing. */
+const val PRIVACY_POLICY = "https://github.com/Egotauron/Profile/blob/main/waypoint/PRIVACY.md"
 
 /** The newest Waypoint release (built by .github/workflows/waypoint-apk.yml). */
 const val LATEST_APK_PAGE = "https://github.com/Egotauron/Profile/releases/latest"

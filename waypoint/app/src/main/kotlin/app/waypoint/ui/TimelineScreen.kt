@@ -42,7 +42,7 @@ import kotlin.time.Duration
 @Composable
 fun TimelineScreen(vm: BuilderViewModel, onBack: () -> Unit) {
     val state by vm.plan.collectAsState()
-    val plan = (state as? PlanState.Ready)?.plan
+    val plan = state.shown
     Scaffold(
         topBar = {
             TopAppBar(
@@ -70,7 +70,7 @@ fun TimelineList(plan: Plan, modifier: Modifier = Modifier, onRunnerUp: ((Int) -
             val stop = plan.trip.stops[i]
             LegBlock(leg, units)
             leg.runnerUp?.let { ru ->
-                Row(Modifier.padding(start = 64.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(start = 86.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Runner-up: ${ModeUi.label(ru.mode)}, ${Format.duration(ru.duration)}",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -78,7 +78,8 @@ fun TimelineList(plan: Plan, modifier: Modifier = Modifier, onRunnerUp: ((Int) -
                     if (onRunnerUp != null) TextButton(onClick = { onRunnerUp(i) }) { Text("Use") }
                 }
             }
-            Column(Modifier.padding(start = 64.dp)) { leg.warnings.forEach { WarningLine(it) } }
+            // "Without live traffic" is said once, at the end.
+            Column(Modifier.padding(start = 86.dp)) { leg.warnings.filterNot { ModeUi.isInfo(it) }.forEach { WarningLine(it) } }
             Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(Format.clock(leg.arriveAt), Modifier.width(52.dp), style = MaterialTheme.typography.titleMedium.merge(Numbers))
                 StopBadge(i + 1, 24.dp)
@@ -132,10 +133,13 @@ private fun LegBlock(leg: Leg, units: app.waypoint.trip.DistanceUnits) {
             Box(Modifier.width(4.dp).fillMaxHeight().background(ModeUi.color(leg.mode)))
         }
         Column(Modifier.padding(start = 10.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "${if (leg.chosenByFastest) "Fastest: " else ""}${ModeUi.label(leg.mode)} · ${Format.duration(leg.duration)}",
-                style = MaterialTheme.typography.labelLarge, color = ModeUi.color(leg.mode),
-            )
+            // A leg with one part is that part: said once.
+            if (leg.segments.size > 1 || leg.chosenByFastest) {
+                Text(
+                    "${if (leg.chosenByFastest) "Fastest: " else ""}${ModeUi.label(leg.mode)} · ${Format.duration(leg.duration)}",
+                    style = MaterialTheme.typography.labelLarge, color = ModeUi.tint(leg.mode),
+                )
+            }
             leg.segments.forEach { SegmentLine(it, units) }
         }
     }
@@ -148,8 +152,7 @@ private fun SegmentLine(s: Segment, units: app.waypoint.trip.DistanceUnits) {
         when (s) {
             is Segment.Walk -> Text("Walk ${Format.duration(s.duration)}" + if (s.distanceMeters > 0) " · ${Format.distance(s.distanceMeters, units)}" else "", style = MaterialTheme.typography.bodyMedium)
             is Segment.Drive -> Text(
-                "Drive ${Format.duration(s.adjustedDuration)} · ${Format.distance(s.route.distanceMeters, units)}" +
-                    if (s.adjustedDuration != s.rawDuration) " (router says ${Format.duration(s.rawDuration)})" else "",
+                "Drive ${Format.duration(s.adjustedDuration)} · ${Format.distance(s.route.distanceMeters, units)}",
                 style = MaterialTheme.typography.bodyMedium,
             )
             is Segment.Cycle -> Text("Cycle ${Format.duration(s.duration)} · ${Format.distance(s.route.distanceMeters, units)}", style = MaterialTheme.typography.bodyMedium)

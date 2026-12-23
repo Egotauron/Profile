@@ -2,6 +2,8 @@ package app.waypoint.providers
 
 import app.waypoint.trip.LatLng
 import app.waypoint.trip.Polyline
+import app.waypoint.trip.ProviderException
+import app.waypoint.trip.runCatchingUnlessCancelled
 import app.waypoint.trip.Segment
 import app.waypoint.trip.TransitItinerary
 import app.waypoint.trip.TransitProvider
@@ -100,9 +102,15 @@ class CompositeTransitProvider(
     override suspend fun plan(from: LatLng, to: LatLng, departAt: Instant): List<TransitItinerary> {
         val tflProvider = london
         if (tflProvider != null && tflProvider.covers(from, to)) {
-            val tfl = runCatching { tflProvider.plan(from, to, departAt) }
+            val tfl = runCatchingUnlessCancelled { tflProvider.plan(from, to, departAt) }
             tfl.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
         }
         return elsewhere.plan(from, to, departAt)
     }
+}
+
+/** Stands in for Transitous in a build that turns transit outside London off. */
+object NoTransitProvider : TransitProvider {
+    override suspend fun plan(from: LatLng, to: LatLng, departAt: Instant): List<TransitItinerary> =
+        throw ProviderException("Public transport outside London isn't available in this version")
 }

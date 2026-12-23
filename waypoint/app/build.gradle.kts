@@ -6,6 +6,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    // Lists every library and its licence in the app (Settings → Open-source licences).
+    alias(libs.plugins.aboutlibraries.android)
 }
 
 // Optional keys from local.properties (never committed). They can also be typed in Settings.
@@ -24,8 +26,34 @@ android {
         // CI passes increasing numbers so each new APK installs as an update.
         versionCode = (findProperty("waypoint.versionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("waypoint.versionName") as String?) ?: "0.1.0"
-        buildConfigField("String", "STADIA_API_KEY", "\"${localProps.getProperty("stadia.apiKey", "")}\"")
-        buildConfigField("String", "TFL_APP_KEY", "\"${localProps.getProperty("tfl.appKey", "")}\"")
+        // Built-in service keys: local.properties on your computer, or the STADIA_API_KEY / TFL_APP_KEY
+        // environment variables (the GitHub workflow takes them from secrets). Users never need their own.
+        buildConfigField("String", "STADIA_API_KEY", "\"${localProps.getProperty("stadia.apiKey") ?: System.getenv("STADIA_API_KEY").orEmpty()}\"")
+        buildConfigField("String", "TFL_APP_KEY", "\"${localProps.getProperty("tfl.appKey") ?: System.getenv("TFL_APP_KEY").orEmpty()}\"")
+        // Transit outside London (Transitous). A switch to turn it off in a build without code changes.
+        buildConfigField("boolean", "TRANSIT_OUTSIDE_LONDON", "true")
+        // True in the Play Store build (set by its product flavor): hides the key fields in Settings.
+        buildConfigField("boolean", "STORE_BUILD", "false")
+    }
+
+    // Two versions of the app from one codebase:
+    // - personal: yours, with everything. Installs as app.waypoint and updates from GitHub.
+    // - play: the Google Play version. It leaves out what Play doesn't allow (the WhatsApp
+    //   accessibility service, updating itself from GitHub, the call diagnostics) and has its own
+    //   app ID, so both can sit on one phone.
+    flavorDimensions += "store"
+    productFlavors {
+        create("personal") {
+            dimension = "store"
+            isDefault = true
+            buildConfigField("boolean", "STORE_BUILD", "false")
+        }
+        create("play") {
+            dimension = "store"
+            // The Play listing's ID. It can't change once the app is published.
+            applicationId = "app.waypoint.maps"
+            buildConfigField("boolean", "STORE_BUILD", "true")
+        }
     }
 
     // One APK per CPU: arm64-v8a for phones, x86_64 for the emulator. Keeps each APK about half the size.
@@ -88,6 +116,8 @@ android {
         unitTests.isReturnDefaultValues = true
         // Robolectric screenshot tests render the real Compose screens on the JVM.
         unitTests.isIncludeAndroidResources = true
+        // Several test classes at once: the suite takes a fraction of the time.
+        unitTests.all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 3) }
     }
 }
 
