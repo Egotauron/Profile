@@ -66,6 +66,9 @@ sealed interface PickTarget {
     data class ReplaceStop(val stopId: String) : PickTarget
     data class CarPark(val stopId: String) : PickTarget
 
+    /** Another stop for the trip that's running; you're asked when to go there. */
+    data object DuringTrip : PickTarget
+
     /** Choosing the place for a favourite category (setting Home or Work). */
     data class Favourite(val category: String) : PickTarget
 }
@@ -224,8 +227,21 @@ class BuilderViewModel @JvmOverloads constructor(
             is PickTarget.ReplaceStop -> updateStop(target.stopId) { it.copy(place = place, arrivalPoint = arrivalPoint ?: it.arrivalPoint) }
             is PickTarget.CarPark -> updateStop(target.stopId) { it.copy(arrivalPoint = place.latLng) }
             is PickTarget.Favourite -> favourite(place, arrivalPoint, target.category)
+            PickTarget.DuringTrip -> _adding.value = AddingStop(place, arrivalPoint)
         }
     }
+
+    private val _adding = MutableStateFlow<AddingStop?>(null)
+
+    /** The place just found for the running trip, until you say when to go there. */
+    val adding: StateFlow<AddingStop?> = _adding.asStateFlow()
+
+    fun doneAdding() {
+        _adding.value = null
+    }
+
+    /** Stops added or skipped on the way are changed in the planner's copy of the trip too. */
+    fun followRunning(running: Trip) = _trip.update { if (it.id == running.id && it.stops != running.stops) it.copy(stops = running.stops) else it }
 
     fun useCurrentLocationAsOrigin() = edit { it.copy(origin = Origin.CurrentLocation) }
 

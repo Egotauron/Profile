@@ -64,7 +64,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
     val context = LocalContext.current
-    val here by vm.here.collectAsState()
+    val mapHere by vm.here.collectAsState()
     val favourites by vm.favourites.collectAsState()
     val recents by vm.recents.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -74,6 +74,8 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val target = vm.pickTarget
+    // During a trip, near where you've got to.
+    val here = remember { if (target == PickTarget.DuringTrip) context.graph.session.state.value.userLocation else null } ?: mapHere
 
     LaunchedEffect(Unit) { focus.requestFocus() }
     LaunchedEffect(query) {
@@ -106,6 +108,7 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
                     Text(
                         when (target) {
                             PickTarget.Origin -> "Start from…"
+                            PickTarget.DuringTrip -> "Add a stop on the way"
                             is PickTarget.CarPark -> "Car park or entrance…"
                             is PickTarget.Favourite -> "Your ${target.category.lowercase()}: search for it…"
                             else -> "Search places and addresses"

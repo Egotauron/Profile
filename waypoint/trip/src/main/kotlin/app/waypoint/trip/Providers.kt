@@ -46,6 +46,8 @@ data class RouteRequest(
     /** Start followed by the ordered stops; every stop is a `break` location. */
     val points: List<LatLng>,
     val options: RouteOptions = RouteOptions(),
+    /** The way you're facing at the start (degrees from north), when already moving: no U-turn first. */
+    val heading: Int? = null,
 ) {
     init {
         require(mode == TravelMode.DRIVE || mode == TravelMode.WALK || mode == TravelMode.CYCLE)

@@ -33,6 +33,33 @@ data class VehicleState(
     val bikeWithYou: Boolean = false,
 )
 
+/** Where a trip is changed from: your position, the way you're facing if moving, and your vehicles. */
+data class Here(val at: LatLng, val heading: Int? = null, val vehicles: VehicleState? = null)
+
+/** Where your car and bike are after arriving at stop [stopIndex] (vehicle rule, §4.3). */
+fun Plan.vehiclesAfter(stopIndex: Int): VehicleState {
+    fun lastAt(mode: TravelMode): Pair<LatLng?, Boolean> {
+        val i = legs.take(stopIndex + 1).indexOfLast { it.mode == mode }
+        if (i < 0) return start to false
+        val stop = trip.stops[i]
+        val at = if (mode == TravelMode.DRIVE) stop.arrivalPoint ?: stop.place.latLng else stop.place.latLng
+        return at to (i == stopIndex && !stop.leaveVehicle)
+    }
+    val (car, withCar) = lastAt(TravelMode.DRIVE)
+    val (bike, withBike) = lastAt(TravelMode.CYCLE)
+    return VehicleState(car, withCar, bike, withBike)
+}
+
+/** The same on the way to stop [legIndex], [at] some point: the vehicle you're in is there with you. */
+fun Plan.vehiclesOnLeg(legIndex: Int, at: LatLng): VehicleState {
+    val mode = legs[legIndex].mode
+    val left = vehiclesAfter(legIndex - 1)
+    return VehicleState(
+        carAt = if (mode == TravelMode.DRIVE) at else left.carAt, carWithYou = mode == TravelMode.DRIVE,
+        bikeAt = if (mode == TravelMode.CYCLE) at else left.bikeAt, bikeWithYou = mode == TravelMode.CYCLE,
+    )
+}
+
 /**
  * Builds one timeline through the stops in your order (spec §4.1).
  *
@@ -106,6 +133,7 @@ class TripPlanner(
         start: LatLng,
         now: Instant,
         vehicles: VehicleState?,
+        heading: Int? = null,
     ): Plan = coroutineScope {
         if (trip.stops.isEmpty()) throw PlanningException("Add at least one stop")
         val s = settings()
@@ -114,7 +142,7 @@ class TripPlanner(
             is TimeConstraint.DepartAt -> t.at
             is TimeConstraint.ArriveBy -> now
         }
-        val ctx = Ctx(trip, s, calibration())
+        val ctx = Ctx(trip, s, calibration(), heading)
         val prefetched = prefetchStreetRuns(ctx, start)
 
         val car = Vehicle(vehicles?.carAt ?: start, vehicles?.carWithYou ?: false)
@@ -191,35 +219,48 @@ class TripPlanner(
     }
 
     /**
-     * Plans again from the stop you're at ([atStopIndex]), optionally without [dropStopId]
-     * ("Skip next stop"). Legs already travelled are kept.
+     * The trip with everything after its first [kept] legs replaced by [rest]; the kept legs (behind
+     * you, or not affected) stay exactly as they are. With [here] the first new leg starts there,
+     * now; without it, it starts at the last kept stop once you've been there.
      */
-    suspend fun replanFrom(
-        plan: Plan,
-        atStopIndex: Int,
-        position: LatLng,
-        now: Instant,
-        dropStopId: String? = null,
-        vehicles: VehicleState? = null,
-    ): Plan {
-        val before = plan.trip.stops.take(atStopIndex + 1)
-        val after = plan.trip.stops.drop(atStopIndex + 1).filter { it.id != dropStopId }
-        val newTrip = plan.trip.copy(stops = before + after)
-        val kept = plan.legs.take(atStopIndex + 1)
-        if (after.isEmpty()) return finish(newTrip, plan.start, kept, plan.departAt, now)
-        val subTrip = plan.trip.copy(
-            origin = Origin.CurrentLocation,
-            stops = after,
-            time = plan.trip.time as? TimeConstraint.ArriveBy ?: TimeConstraint.LeaveNow,
+    suspend fun replanRest(plan: Plan, kept: Int, rest: List<Stop>, now: Instant, here: Here? = null): Plan {
+        require(here != null || kept > 0)
+        val before = plan.trip.stops.take(kept)
+        val legs = plan.legs.take(kept)
+        val newTrip = plan.trip.copy(stops = before + rest)
+        val start = if (kept == 0) here!!.at else plan.start
+        if (rest.isEmpty()) return finish(newTrip, start, legs, plan.departAt, now)
+        val sub = planForward(
+            plan.trip.copy(
+                origin = Origin.CurrentLocation,
+                stops = rest,
+                time = plan.trip.time as? TimeConstraint.ArriveBy ?: TimeConstraint.LeaveNow,
+            ),
+            start = here?.at ?: endpoint(before.last(), legs.last().mode),
+            now = here?.let { now } ?: (legs.last().arriveAt + plan.trip.stayAt(before.last())),
+            vehicles = here?.vehicles ?: plan.vehiclesAfter(kept - 1),
+            heading = here?.heading,
         )
-        val sub = planForward(subTrip, position, now, vehicles)
-        val joined = kept + sub.legs.mapIndexed { k, leg -> if (k == 0) leg.copy(fromStopId = before.last().id) else leg }
-        return finish(newTrip, plan.start, joined, plan.departAt, now)
+        val joined = legs + sub.legs.mapIndexed { k, leg -> if (k == 0) leg.copy(fromStopId = before.lastOrNull()?.id) else leg }
+        return finish(newTrip, start, joined, plan.departAt, now)
     }
+
+    /** From the stop you're at ([atStopIndex]), optionally without [dropStopId] ("Skip next stop"). */
+    suspend fun replanFrom(plan: Plan, atStopIndex: Int, position: LatLng, now: Instant, dropStopId: String? = null, vehicles: VehicleState? = null): Plan =
+        replanRest(plan, atStopIndex + 1, plan.trip.stops.drop(atStopIndex + 1).filter { it.id != dropStopId }, now, Here(position, vehicles = vehicles))
 
     // ---------------------------------------------------------------------------------------------
 
-    private class Ctx(val trip: Trip, val settings: PlannerSettings, val calibration: DriveTimeCalibration) {
+    private class Ctx(
+        val trip: Trip,
+        val settings: PlannerSettings,
+        val calibration: DriveTimeCalibration,
+        private val startHeading: Int? = null,
+    ) {
+        /** Your heading, for the first leg only and not on foot (you can just turn round). */
+        fun heading(leg: Int, mode: TravelMode): Int? = startHeading.takeIf { leg == 0 && mode != TravelMode.WALK }
+
+
         fun avoidChargeZone(choice: ModeChoice?): Boolean =
             settings.avoidChargeZone ||
                 (trip.defaultMode as? ModeChoice.Fastest)?.options?.avoidChargeZone == true ||
@@ -283,7 +324,7 @@ class TripPlanner(
                 if (fixedStreet[i - 1] == TravelMode.DRIVE) endpoint(prev, TravelMode.DRIVE) else prev.place.latLng
             }
             val points = listOf(runStart) + (i..j).map { endpoint(stops[it], mode) }
-            val request = RouteRequest(mode, points, ctx.options(mode, ctx.trip.modeTo(stops[i])))
+            val request = RouteRequest(mode, points, ctx.options(mode, ctx.trip.modeTo(stops[i])), ctx.heading(i, mode))
             val deferred = async { routes.route(request) }
             for (k in i..j) out[k] = Prefetched(if (k == i) runStart else points[k - i], deferred, k - i)
             i = j + 1
@@ -307,7 +348,7 @@ class TripPlanner(
                     val result = awaitRoute(prefetched.result, stop)
                     result.legs[prefetched.index] to result.exclusionsIgnored
                 } else {
-                    val result = requestRoute(RouteRequest(choice.mode, listOf(position, target), ctx.options(choice.mode, choice)), stop)
+                    val result = requestRoute(RouteRequest(choice.mode, listOf(position, target), ctx.options(choice.mode, choice), ctx.heading(i, choice.mode)), stop)
                     result.legs.single() to result.exclusionsIgnored
                 }
                 streetOption(ctx, choice.mode, route, departAt, stop, ignored, ctx.avoidChargeZone(choice))
@@ -365,7 +406,7 @@ class TripPlanner(
                             .also { transitUnreachable = it.unreachable }.option
                         else -> {
                             val target = endpoint(stop, mode)
-                            val r = routes.route(RouteRequest(mode, listOf(position, target), ctx.options(mode, choice)))
+                            val r = routes.route(RouteRequest(mode, listOf(position, target), ctx.options(mode, choice), ctx.heading(i, mode)))
                             streetOption(ctx, mode, r.legs.single(), departAt, stop, r.exclusionsIgnored, avoid)
                         }
                     }

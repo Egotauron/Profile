@@ -230,6 +230,9 @@ class CarStopListScreen(carContext: CarContext) : Screen(carContext) {
         if (s.atStop != null && s.plan != null && s.plan.legs.size > s.atStop!!.stopIndex + 2) {
             actions.addAction(Action.Builder().setTitle("Skip next").setOnClickListener { session.skipNextStop(); screenManager.pop() }.build())
         }
+        else if (s.canSkipCurrent) {
+            actions.addAction(Action.Builder().setTitle("Skip this stop").setOnClickListener { session.skipCurrentStop(); screenManager.pop() }.build())
+        }
         actions.addAction(Action.Builder().setTitle("End trip").setOnClickListener { session.endTrip(); screenManager.popToRoot() }.build())
         return ListTemplate.Builder()
             .setTitle("Stops")

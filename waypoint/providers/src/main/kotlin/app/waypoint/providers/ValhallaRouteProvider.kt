@@ -87,17 +87,17 @@ class ValhallaRouteProvider(
 
     override suspend fun route(request: RouteRequest): RouteResult = coroutineScope {
         val chunks = chunk(request.points, endpoint.maxLocations)
-        val results = chunks.map { pts -> async { routeChunk(request.mode, pts, request.options) } }.awaitAll()
+        val results = chunks.mapIndexed { i, pts -> async { routeChunk(request.mode, pts, request.options, request.heading.takeIf { i == 0 }) } }.awaitAll()
         RouteResult(
             legs = results.flatMap { it.legs },
             exclusionsIgnored = results.any { it.exclusionsIgnored },
         )
     }
 
-    private suspend fun routeChunk(mode: TravelMode, points: List<app.waypoint.trip.LatLng>, options: RouteOptions): RouteResult {
+    private suspend fun routeChunk(mode: TravelMode, points: List<app.waypoint.trip.LatLng>, options: RouteOptions, heading: Int?): RouteResult {
         val costing = costingFor(mode)
         val opts = requestOptions(costing, options, withExclusions = true)
-        val (code, body) = post(requestBody(costing, points, opts))
+        val (code, body) = post(requestBody(costing, points, opts, heading))
         if (code in 200..299) {
             val named = if (costing == "pedestrian") nameWalkways(body) else body
             return RouteResult(parse(costing, opts, named))
@@ -107,7 +107,7 @@ class ValhallaRouteProvider(
         // route without the exclusion and let the planner warn about it.
         if (options.excludePolygons.isNotEmpty() && "PerimeterExceeded" in body) {
             val plain = requestOptions(costing, options, withExclusions = false)
-            val (code2, body2) = post(requestBody(costing, points, plain))
+            val (code2, body2) = post(requestBody(costing, points, plain, heading))
             if (code2 in 200..299) return RouteResult(parse(costing, plain, body2), exclusionsIgnored = true)
             throw failure(code2, body2)
         }
@@ -213,7 +213,7 @@ class ValhallaRouteProvider(
         }
 
         /** Same shape as Ferrostar's ValhallaHttpRequestGenerator, plus [options]. */
-        fun requestBody(costing: String, points: List<app.waypoint.trip.LatLng>, options: JsonObject): String = buildJsonObject {
+        fun requestBody(costing: String, points: List<app.waypoint.trip.LatLng>, options: JsonObject, heading: Int? = null): String = buildJsonObject {
             put("format", "osrm")
             putJsonObject("filters") {
                 put("action", "include")
@@ -232,6 +232,7 @@ class ValhallaRouteProvider(
                     put("lat", p.lat)
                     put("lon", p.lng)
                     if (i == 0) put("street_side_tolerance", 5) else put("type", "break")
+                    if (i == 0 && heading != null) put("heading", heading.mod(360))
                 }
             }))
             for ((k, v) in options) put(k, v)

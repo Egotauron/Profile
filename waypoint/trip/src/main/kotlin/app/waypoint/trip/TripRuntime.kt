@@ -19,6 +19,16 @@ sealed interface TripPhase {
     data class Finished(val at: Instant) : TripPhase
 }
 
+/**
+ * Where a new stop can go among [stopCount] stops: as the next one, or after any stop still ahead.
+ * [onBoard] a bus or train, the next stop can't change: you're going where it goes.
+ */
+fun TripPhase.insertPoints(stopCount: Int, onBoard: Boolean): IntRange = when (this) {
+    is TripPhase.OnLeg -> (if (onBoard) legIndex + 1 else legIndex)..stopCount
+    is TripPhase.AtStop -> (stopIndex + 1)..stopCount
+    else -> IntRange.EMPTY
+}
+
 @Serializable
 sealed interface StopWait {
     /** Auto: the next leg starts by itself at [until] ("Continuing to Stop 3 in 2:00"). */
@@ -195,6 +205,20 @@ class TripRuntime(plan: Plan) {
         if (phase is TripPhase.AtStop && (phase as TripPhase.AtStop).stopIndex >= newPlan.legs.lastIndex) {
             phase = TripPhase.Finished((phase as TripPhase.AtStop).arrivedAt)
         }
+    }
+
+    /**
+     * Installs a plan whose stops changed from the current leg's destination on ([restartLeg]: the
+     * leg you're on now goes somewhere else, starting now) or further ahead. When nothing is left
+     * of the current leg onwards, the trip is over.
+     */
+    fun changeStops(newPlan: Plan, restartLeg: Boolean, now: Instant): List<RuntimeEffect> {
+        replacePlan(newPlan)
+        if (phase is TripPhase.Finished) return listOf(RuntimeEffect.Finished)
+        val on = phase as? TripPhase.OnLeg ?: return emptyList()
+        if (!restartLeg) return emptyList()
+        phase = TripPhase.OnLeg(on.legIndex, now)
+        return listOf(RuntimeEffect.StartLeg(on.legIndex))
     }
 
     fun end(now: Instant) {

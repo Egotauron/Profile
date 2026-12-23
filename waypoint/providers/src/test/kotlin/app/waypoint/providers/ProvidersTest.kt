@@ -156,4 +156,11 @@ class ProvidersTest {
     }
 
 
+
+    @Test
+    fun yourHeadingGoesWithTheFirstPointOnly() {
+        val body = ValhallaRouteProvider.requestBody("auto", listOf(app.waypoint.trip.LatLng(51.5, -0.1), app.waypoint.trip.LatLng(51.6, -0.1)), kotlinx.serialization.json.buildJsonObject { }, heading = 370)
+        val points = lenientJson.parseToJsonElement(body).obj!!["locations"].arr
+        assertEquals(listOf(10, null), points.map { it.obj!!["heading"].int })
+    }
 }
