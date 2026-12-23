@@ -95,6 +95,10 @@ fun categoryColour(category: String?): Color = Color(
     },
 )
 
+/** [categoryColour] for icons in lists and buttons: lighter on dark, where brown and blue all but vanish. */
+@Composable
+fun categoryTint(category: String?): Color = categoryColour(category).let { if (NavColors.isDark()) androidx.compose.ui.graphics.lerp(it, Color.White, 0.4f) else it }
+
 /**
  * The quick buttons under "Where to?": Home, Work, and a third of your choice. Tapping one plans
  * the way there from where you are; an unset Home or Work asks where it is. Holding Home or Work
@@ -126,11 +130,12 @@ fun QuickButtons(
         }
     }
 
-    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Padded inside the scroll, so a long name runs off the screen's edge rather than being cut short of it.
+    Row(modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         for (category in listOf(HOME, WORK)) {
             val place = if (category == HOME) FavouriteCategories.home(favourites) else FavouriteCategories.work(favourites)
             Chip(
-                categoryIcon(category), categoryColour(category),
+                categoryIcon(category), categoryTint(category),
                 label = if (place != null) category else "Set ${category.lowercase()}",
                 description = if (place != null) "Directions to $category" else "Set your ${category.lowercase()}",
                 onClick = { if (place != null) onGo(place) else onSet(category) },
@@ -140,7 +145,7 @@ fun QuickButtons(
         val third = FavouriteCategories.quick(favourites)
         if (third != null) {
             Chip(
-                categoryIcon(third.category), categoryColour(third.category), third.place.label, "Directions to ${third.place.label}",
+                categoryIcon(third.category), categoryTint(third.category), third.place.label, "Directions to ${third.place.label}",
                 onClick = { onGo(third) }, onLongClick = onChooseThird,
             )
         } else {
@@ -171,7 +176,7 @@ fun ThirdButtonPicker(favourites: List<Favourite>, onPick: (String?) -> Unit, on
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onPick(f.id) }.padding(horizontal = 8.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(categoryIcon(f.category), null, tint = categoryColour(f.category))
+                        Icon(categoryIcon(f.category), null, tint = categoryTint(f.category))
                         Spacer(Modifier.width(14.dp))
                         Text(f.place.label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (f.id == current?.id) Text("On the button", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
@@ -224,7 +229,7 @@ fun FavouriteEditor(
                             selected = newCategory == null && category == c,
                             onClick = { category = c; newCategory = null },
                             label = { Text(c) },
-                            leadingIcon = { Icon(categoryIcon(c), null, tint = categoryColour(c), modifier = Modifier.size(18.dp)) },
+                            leadingIcon = { Icon(categoryIcon(c), null, tint = categoryTint(c), modifier = Modifier.size(18.dp)) },
                         )
                     }
                     FilterChip(selected = newCategory != null, onClick = { newCategory = newCategory ?: "" }, label = { Text("New…") })
@@ -268,7 +273,7 @@ fun FavouriteCard(favourite: Favourite, modifier: Modifier, onDirections: () -> 
     Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), tonalElevation = 3.dp, shadowElevation = 6.dp) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(categoryIcon(favourite.category), null, tint = categoryColour(favourite.category))
+                Icon(categoryIcon(favourite.category), null, tint = categoryTint(favourite.category))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(favourite.place.label, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)

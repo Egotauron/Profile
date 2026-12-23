@@ -66,6 +66,12 @@ interface RouteProvider {
     suspend fun route(request: RouteRequest): RouteResult
 }
 
+/** Driving times between places. */
+interface DriveTimes {
+    /** Seconds from each of [points] (rows) to each (columns); null where there's no way by road. */
+    suspend fun between(points: List<LatLng>): List<List<Double?>>
+}
+
 interface PlaceProvider {
     suspend fun search(query: String, near: LatLng?, limit: Int = 8): List<Place>
     suspend fun reverse(point: LatLng): Place?

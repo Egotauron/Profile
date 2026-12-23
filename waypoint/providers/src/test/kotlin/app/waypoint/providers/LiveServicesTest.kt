@@ -138,4 +138,14 @@ class LiveServicesTest {
             assertTrue(found.all { it.off <= 500 && it.ahead!! >= 300 })
         }
     }
+
+    @Test
+    fun driveTimesBetweenPlaces() = runBlocking {
+        live()
+        val points = listOf(LatLng(51.4873, -0.1690), LatLng(51.7520, -1.2577), LatLng(51.4527, -0.1470))
+        val t = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint.FOSSGIS).driveTimes(app.waypoint.trip.RouteOptions(avoidTolls = true)).between(points)
+        println("drive times $t")
+        // London to Oxford is beyond the public matrix: this one comes from a route.
+        assertTrue(t[0][1]!! in 3_000.0..8_000.0 && t[0][2]!! in 300.0..2_000.0, "$t")
+    }
 }

@@ -95,7 +95,7 @@ private fun PlacesTab(vm: BuilderViewModel, onAdded: () -> Unit) {
         for ((category, list) in FavouriteCategories.grouped(favourites)) {
             item(key = "c:" + (category ?: "")) {
                 Row(Modifier.padding(start = 16.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(categoryIcon(category), null, tint = categoryColour(category), modifier = Modifier.size(18.dp))
+                    Icon(categoryIcon(category), null, tint = categoryTint(category), modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     SectionLabel(category ?: "No category")
                 }

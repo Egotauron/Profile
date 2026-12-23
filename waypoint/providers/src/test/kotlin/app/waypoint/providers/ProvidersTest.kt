@@ -9,6 +9,7 @@ import app.waypoint.trip.TransitVehicle
 import app.waypoint.trip.TravelMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -162,5 +163,25 @@ class ProvidersTest {
         val body = ValhallaRouteProvider.requestBody("auto", listOf(app.waypoint.trip.LatLng(51.5, -0.1), app.waypoint.trip.LatLng(51.6, -0.1)), kotlinx.serialization.json.buildJsonObject { }, heading = 370)
         val points = lenientJson.parseToJsonElement(body).obj!!["locations"].arr
         assertEquals(listOf(10, null), points.map { it.obj!!["heading"].int })
+    }
+
+    @Test
+    fun longPairsAreAskedForInFewRequests() {
+        val n = 11
+        val none = List(n) { i -> List(n) { j -> if (i == j) 0.0 else null } }
+        val pairs = ValhallaRouteProvider.missing(none)
+        assertEquals(55, pairs.size)
+        val walks = ValhallaRouteProvider.walks(pairs, 20)
+        assertTrue(walks.size <= 5 && walks.all { it.size in 2..20 }, "$walks")
+        assertEquals(pairs, walks.flatMap { w -> w.zipWithNext { a, b -> minOf(a, b) to maxOf(a, b) } }.toSet())
+        // Known one way is enough.
+        assertEquals(emptySet(), ValhallaRouteProvider.missing(listOf(listOf(0.0, null), listOf(812.0, 0.0))))
+    }
+
+    @Test
+    fun driveTimesWithNoWayByRoadAreNull() {
+        val t = ValhallaRouteProvider.parseTimes("""{"sources_to_targets":[[{"time":0},{"time":null}],[{"time":812,"distance":9.1},{"time":0}]]}""", 2)
+        assertEquals(listOf(listOf(0.0, null), listOf(812.0, 0.0)), t)
+        assertFails { ValhallaRouteProvider.parseTimes("{}", 2) }
     }
 }

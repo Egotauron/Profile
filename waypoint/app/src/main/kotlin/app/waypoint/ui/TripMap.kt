@@ -127,7 +127,7 @@ fun TripMap(
     val puck = driveView && followUser && user != null
     @Composable
     fun Puck() {
-        if (puck) DrivePuck(heading != null, Modifier.align(androidx.compose.ui.Alignment.TopCenter).offset(y = padTop + (maxHeight - padTop) / 2 - DRIVE_PUCK / 2))
+        if (puck) DrivePuck(heading != null, Modifier.align(androidx.compose.ui.Alignment.TopCenter).offset(y = padTop + (maxHeight - padTop) / 2 - drivePuckSize(heading != null) / 2))
     }
     if (!LocalMapRendering.current) {
         androidx.compose.foundation.layout.Box(
@@ -243,19 +243,20 @@ fun TripMap(
 private const val DRIVE_ZOOM = 16.0
 private const val DRIVE_TILT = 45.0
 private const val DRIVE_PAD_TOP = 0.4f
-private val DRIVE_PUCK = 44.dp
+/** An arrow big enough to read at a glance; standing still, no bigger than the ordinary dot. */
+private fun drivePuckSize(moving: Boolean) = if (moving) 32.dp else 18.dp
 
 /** You in drive view: an arrow pointing the way you're going (the map turns with you); a dot until you move. */
 @Composable
 private fun DrivePuck(moving: Boolean, modifier: Modifier) {
     androidx.compose.material3.Surface(
-        modifier.size(DRIVE_PUCK), shape = androidx.compose.foundation.shape.CircleShape, color = Palette.Drive,
-        border = androidx.compose.foundation.BorderStroke(3.dp, Color.White), shadowElevation = 6.dp,
+        modifier.size(drivePuckSize(moving)), shape = androidx.compose.foundation.shape.CircleShape, color = Palette.Drive,
+        border = androidx.compose.foundation.BorderStroke(2.5.dp, Color.White), shadowElevation = 4.dp,
     ) {
         androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
             if (moving) {
                 androidx.compose.material3.Icon(
-                    androidx.compose.material.icons.Icons.Filled.Navigation, "You", tint = Color.White, modifier = Modifier.size(24.dp),
+                    androidx.compose.material.icons.Icons.Filled.Navigation, "You", tint = Color.White, modifier = Modifier.size(18.dp),
                 )
             }
         }

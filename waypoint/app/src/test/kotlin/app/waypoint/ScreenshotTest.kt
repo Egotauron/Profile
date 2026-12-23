@@ -163,6 +163,14 @@ class ScreenshotTest {
         shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
     }
 
+    /** Driving to several places: the shortest order, and where to finish. */
+    @Test
+    fun shortestTrip() = planner("1g-shortest-trip", dark = true) { vm ->
+        val s = plan.trip.stops.take(4).map { it.copy(modeToHere = null, leaveVehicle = false, continuation = null, stay = null) }
+        vm.showForPreview(app.waypoint.trip.ShortestTrip.turnOn(plan.trip.copy(name = null, stops = s, time = app.waypoint.trip.TimeConstraint.LeaveNow)), null, plan.start)
+        vm.showStateForPreview(PlanState.Ready(singlePlan()))
+    }
+
     /** One tap: petrol on the way. */
     @Test
     fun petrolOnTheWay() = shoot("22-petrol-on-the-way") {
@@ -425,9 +433,9 @@ class ScreenshotTest {
         Box(Modifier.fillMaxSize()) {
             TripMap(Modifier.fillMaxSize(), null, null, null, dark = false)
             Column(Modifier.padding(top = 56.dp)) {
-                app.waypoint.ui.QuickButtons(sampleFavourites, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+                app.waypoint.ui.QuickButtons(sampleFavourites, onGo = {}, onSet = {}, onChooseThird = {})
                 Spacer(Modifier.height(12.dp))
-                app.waypoint.ui.QuickButtons(sampleFavourites.drop(2).map { it.copy(quick = false) }, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+                app.waypoint.ui.QuickButtons(sampleFavourites.drop(2).map { it.copy(quick = false) }, onGo = {}, onSet = {}, onChooseThird = {})
             }
             app.waypoint.ui.FavouriteCard(sampleFavourites[3], Modifier.align(Alignment.BottomCenter).padding(12.dp), onDirections = {}, onEdit = {}, onClose = {})
         }

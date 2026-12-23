@@ -1,5 +1,7 @@
 package app.waypoint.providers
 
+import app.waypoint.trip.LatLng
+import app.waypoint.trip.DriveTimes
 import app.waypoint.trip.DistanceUnits
 import app.waypoint.trip.NavRoute
 import app.waypoint.trip.OsrmSplitter
@@ -42,15 +44,17 @@ class ValhallaRouteProvider(
 ) : RouteProvider {
 
     /** [locateUrl]: Valhalla's locate (Stadia calls it "nearest roads"), to name pavements. */
-    data class Endpoint(val url: String, val maxLocations: Int, val name: String, val locateUrl: String? = null) {
+    data class Endpoint(val url: String, val maxLocations: Int, val name: String, val locateUrl: String? = null, val matrixUrl: String? = null) {
         companion object {
             fun stadia(apiKey: String) = Endpoint(
                 "https://api.stadiamaps.com/route/v1?api_key=$apiKey", 10, "Stadia Maps",
                 locateUrl = "https://api.stadiamaps.com/nearest_roads/v1?api_key=$apiKey",
+                matrixUrl = "https://api.stadiamaps.com/matrix/v1?api_key=$apiKey",
             )
             val FOSSGIS = Endpoint(
                 "https://valhalla1.openstreetmap.de/route", 10, "FOSSGIS public Valhalla",
                 locateUrl = "https://valhalla1.openstreetmap.de/locate",
+                matrixUrl = "https://valhalla1.openstreetmap.de/sources_to_targets",
             )
         }
     }
@@ -83,6 +87,58 @@ class ValhallaRouteProvider(
         } catch (e: IllegalArgumentException) {
             osrmJson
         }
+    }
+
+    /**
+     * Drive times between every pair of places (Valhalla's matrix), with your avoid settings. The
+     * public server's matrix gives up on longer pairs (London to Oxford comes back empty), so
+     * those are asked for as ordinary routes, many to a request.
+     */
+    fun driveTimes(options: RouteOptions) = object : DriveTimes {
+        override suspend fun between(points: List<LatLng>): List<List<Double?>> {
+            val url = endpoint.matrixUrl ?: throw ProviderException("${endpoint.name}: no drive-time table")
+            val places = JsonArray(points.map { buildJsonObject { put("lat", it.lat); put("lon", it.lng) } })
+            val body = buildJsonObject {
+                put("sources", places)
+                put("targets", places)
+                put("costing", "auto")
+                put("costing_options", requestOptions("auto", options, withExclusions = false)["costing_options"]!!)
+            }.toString()
+            val (code, text) = client.fetch(
+                Request.Builder().url(url).post(body.toRequestBody("application/json".toMediaType())).build(), "${endpoint.name} drive times", memo, "$url\n$body",
+            )
+            if (code !in 200..299) throw failure(code, text)
+            val table = try {
+                parseTimes(text, points.size)
+            } catch (e: IllegalArgumentException) {
+                throw ProviderException("${endpoint.name}: unreadable drive times", e)
+            }
+            val times = table.map { it.toMutableList() }
+            for (walk in walks(missing(times), endpoint.maxLocations)) {
+                val legs = try {
+                    legTimes(walk.map { points[it] }, options)
+                } catch (e: ProviderException) {
+                    continue // left unknown: there may be no road at all
+                }
+                walk.zipWithNext().zip(legs) { (a, b), seconds -> if (times[a][b] == null) times[a][b] = seconds }
+            }
+            // Over such distances the way back takes about as long.
+            return times.mapIndexed { i, row -> row.mapIndexed { j, t -> t ?: times[j][i] } }
+        }
+    }
+
+    /** Seconds for each part of a drive through [points], without the directions. */
+    private suspend fun legTimes(points: List<LatLng>, options: RouteOptions): List<Double> {
+        val body = buildJsonObject {
+            put("locations", JsonArray(points.map { buildJsonObject { put("lat", it.lat); put("lon", it.lng) } }))
+            put("costing", "auto")
+            put("directions_type", "none")
+            put("costing_options", requestOptions("auto", options, withExclusions = false)["costing_options"]!!)
+        }.toString()
+        val (code, text) = post(body)
+        if (code !in 200..299) throw failure(code, text)
+        return lenientJson.parseToJsonElement(text).obj?.get("trip").obj?.get("legs").arr.mapNotNull { it.obj?.get("summary").obj?.get("time").num }
+            .also { if (it.size != points.size - 1) throw ProviderException("${endpoint.name}: unreadable drive times") }
     }
 
     override suspend fun route(request: RouteRequest): RouteResult = coroutineScope {
@@ -156,6 +212,35 @@ class ValhallaRouteProvider(
         const val SIDEWALK_FACTOR = 0.9
         /** 0–1 liking for pedestrian / living streets (Valhalla's default is 0.6). */
         const val USE_LIVING_STREETS = 0.9
+
+        /** The pairs with no time in either direction, once each. */
+        internal fun missing(times: List<List<Double?>>): Set<Pair<Int, Int>> =
+            times.indices.flatMap { i -> (i + 1 until times.size).filter { j -> times[i][j] == null && times[j][i] == null }.map { j -> i to j } }.toSet()
+
+        /** As few walks as it easily takes to cover all of [pairs], each at most [size] places long. */
+        internal fun walks(pairs: Set<Pair<Int, Int>>, size: Int): List<List<Int>> {
+            val left = pairs.toMutableSet()
+            val out = mutableListOf<List<Int>>()
+            while (left.isNotEmpty()) {
+                val walk = mutableListOf(left.first().first)
+                while (walk.size < size) {
+                    val at = walk.last()
+                    val next = left.firstOrNull { it.first == at || it.second == at }
+                    if (next == null) break
+                    left -= next
+                    walk += if (next.first == at) next.second else next.first
+                }
+                out += walk
+            }
+            return out
+        }
+
+        /** Valhalla's `sources_to_targets`: a row per start, each cell naming its `to_index`. */
+        internal fun parseTimes(text: String, size: Int): List<List<Double?>> {
+            val rows = lenientJson.parseToJsonElement(text).obj?.get("sources_to_targets").arr
+            require(rows.size == size) { "rows" }
+            return rows.map { row -> List(size) { j -> row.arr.getOrNull(j).obj?.get("time").num } }
+        }
 
         fun costingFor(mode: TravelMode): String = when (mode) {
             TravelMode.DRIVE -> "auto"

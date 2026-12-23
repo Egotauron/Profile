@@ -1,5 +1,6 @@
 package app.waypoint.ui
 
+import app.waypoint.trip.ShortestTrip
 import android.app.Application
 import androidx.lifecycle.SavedStateHandle
 import app.waypoint.data.online
@@ -121,7 +122,7 @@ class BuilderViewModel @JvmOverloads constructor(
     init {
         refreshLocation()
         viewModelScope.launch {
-            _trip.drop(1).distinctUntilChanged().debounce(EDIT_PAUSE_MS).collect { replan() }
+            _trip.drop(1).distinctUntilChanged().debounce(EDIT_PAUSE_MS).collect { if (it != settled) replan() }
         }
         viewModelScope.launch { _trip.collect { t -> saved?.set(DRAFT, json.encodeToString(Trip.serializer(), t)) } }
         if (_trip.value.stops.isNotEmpty()) replan()
@@ -170,6 +171,7 @@ class BuilderViewModel @JvmOverloads constructor(
     fun replan(quiet: Boolean = false) {
         if (previewOnly) return
         planJob?.cancel()
+        settled = null
         val trip = _trip.value
         if (trip.stops.isEmpty()) {
             _plan.value = PlanState.Empty
@@ -192,7 +194,7 @@ class BuilderViewModel @JvmOverloads constructor(
                 if (!quiet) _plan.value = PlanState.Failed("Waiting for your location. Allow location access or choose a start.")
                 return@launch
             }
-            runCatchingUnlessCancelled { graph.planner().plan(trip, start, Clock.System.now()) }
+            runCatchingUnlessCancelled { graph.planner().plan(shortestIfAsked(trip, start), start, Clock.System.now()) }
                 .onSuccess { plan ->
                     graph.session.preparedPlan.value = plan
                     _plan.value = PlanState.Ready(plan)
@@ -202,6 +204,31 @@ class BuilderViewModel @JvmOverloads constructor(
                 }
         }
     }
+
+    /** A trip this planned itself (its stops put in order), so it isn't planned a second time for that. */
+    private var settled: Trip? = null
+
+    private val _shortest = MutableStateFlow<ShortestTrip.Result?>(null)
+
+    /** What "Shortest trip" did, while it's on. */
+    val shortestResult: StateFlow<ShortestTrip.Result?> = _shortest.asStateFlow()
+
+    private suspend fun shortestIfAsked(trip: Trip, start: LatLng): Trip {
+        if (!trip.shortest || !ShortestTrip.possible(trip)) {
+            _shortest.value = null
+            return trip
+        }
+        val result = ShortestTrip.order(trip, start, graph.routes().driveTimes(graph.settings.current.plannerSettings().routeOptions))
+        settled = result.trip
+        _trip.compareAndSet(trip, result.trip)
+        _shortest.value = result
+        return result.trip
+    }
+
+    fun setShortest(on: Boolean) = edit { if (on) ShortestTrip.turnOn(it) else ShortestTrip.turnOff(it) }
+
+    /** With "Shortest trip": finish at this stop, or anywhere (null). */
+    fun finishAt(stopId: String?) = edit { it.copy(endAt = stopId) }
 
     /**
      * Called while the plan is on screen: "Leave now" means now, so a plan more than a couple of
@@ -241,7 +268,7 @@ class BuilderViewModel @JvmOverloads constructor(
     }
 
     /** Stops added or skipped on the way are changed in the planner's copy of the trip too. */
-    fun followRunning(running: Trip) = _trip.update { if (it.id == running.id && it.stops != running.stops) it.copy(stops = running.stops) else it }
+    fun followRunning(running: Trip) = _trip.update { if (it.id == running.id && it.stops != running.stops) it.copy(stops = running.stops, shortest = false, endAt = null, entered = emptyList()) else it }
 
     fun useCurrentLocationAsOrigin() = edit { it.copy(origin = Origin.CurrentLocation) }
 
@@ -288,7 +315,8 @@ class BuilderViewModel @JvmOverloads constructor(
         val i = t.stops.indexOfFirst { it.id == id }
         val j = i + delta
         if (i < 0 || j !in t.stops.indices) t
-        else t.copy(stops = t.stops.toMutableList().apply { add(j, removeAt(i)) })
+        // Your own order from here on.
+        else t.copy(shortest = false, endAt = null, entered = emptyList(), stops = t.stops.toMutableList().apply { add(j, removeAt(i)) })
     }
 
     /** Manual asks roughly how long you'll stay (5 / 15 / 30 / 60 min; default 15). */

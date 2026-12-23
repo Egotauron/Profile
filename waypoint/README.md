@@ -100,7 +100,8 @@ If a trip is already running when the car connects, the car opens straight on it
   - Each stop is **Auto** (the next leg starts after the stay) or **Manual** (waits for *Start next leg*).
   - Drives can go to a car park (*Navigate to car park*). Mark *Park here* / *Lock bike here* to leave the vehicle behind.
 - The plan refreshes about a second after you stop editing, with the old one on screen meanwhile. You get one ETA, warnings, and for Fastest legs the runner-up with a one-tap *Use* button. While it's on screen, a *Leave now* plan is kept up to date.
-- Three or more stops in a roundabout order: Waypoint offers a shorter one (by straight-line distance, keeping the last stop last), with undo.
+- **Shortest trip** (all legs by car, two or more stops): Waypoint orders the stops for the least driving, by real drive times, finishing where you choose or anywhere. Turning it off brings your own order back.
+- Other trips with three or more stops in a roundabout order: Waypoint offers a shorter one (by straight-line distance, keeping the last stop last), with undo.
 - **✕** or Back closes the trip; *Undo* brings it back.
 - **Start:** turn-by-turn by voice. Music ducks while it speaks.
   - The top bar shows *Stop 2 of 5*, the music chip (tap to open your player; long-press to choose a default one) and ⋯ (*Open in Google Maps / Organic Maps / OsmAnd*, mute, *End trip*).
