@@ -1,5 +1,19 @@
 package app.waypoint.ui
 
+import app.waypoint.providers.PlaceKind
+import app.waypoint.providers.FoundPlace
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Wc
+import androidx.compose.material.icons.filled.LocalParking
+import androidx.compose.material.icons.filled.LocalGasStation
+import androidx.compose.material.icons.filled.LocalCafe
+import androidx.compose.material.icons.filled.EvStation
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.layout.heightIn
+import androidx.activity.compose.BackHandler
 import app.waypoint.trip.runCatchingUnlessCancelled
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.ImeAction
@@ -77,9 +91,33 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
     // During a trip, near where you've got to.
     val here = remember { if (target == PickTarget.DuringTrip) context.graph.session.state.value.userLocation else null } ?: mapHere
 
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    // One-tap searches: on the way during a trip, else near you; for a car park, near its stop.
+    val parkFor = (target as? PickTarget.CarPark)?.let { t -> vm.trip.value.stops.firstOrNull { it.id == t.stopId }?.place?.latLng }
+    var kind by rememberSaveable { mutableStateOf(if (parkFor != null) PlaceKind.PARKING else null) }
+    var found by remember { mutableStateOf<List<FoundPlace>?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(kind, attempt) {
+        found = null
+        error = null
+        val k = kind ?: return@LaunchedEffect
+        keyboard?.hide()
+        loading = true
+        runCatchingUnlessCancelled {
+            when {
+                parkFor != null -> context.graph.placesAlong.near(k, parkFor)
+                target == PickTarget.DuringTrip -> context.graph.session.findOnTheWay(k)
+                else -> context.graph.placesAlong.near(k, here ?: throw IllegalStateException("Waiting for your location."))
+            }
+        }.onSuccess { found = it }.onFailure { error = it.friendlyMessage() }
+        loading = false
+    }
+    BackHandler(enabled = kind != null && parkFor == null) { kind = null }
+
+    // During a trip the one-tap searches come first; the keyboard would cover them.
+    LaunchedEffect(Unit) { if (kind == null && target != PickTarget.DuringTrip) focus.requestFocus() }
     LaunchedEffect(query) {
-        if (query.trim().length < 2) { results = emptyList(); error = null; loading = false; return@LaunchedEffect }
+        if (query.isNotEmpty()) kind = null
+        if (query.trim().length < 2) { results = emptyList(); if (kind == null) { error = null; loading = false }; return@LaunchedEffect }
         // Photon's public server asks for about one request a second; with a Stadia key it can be quicker.
         delay(if (context.graph.settings.current.usesStadia) 350 else 800)
         loading = true
@@ -129,12 +167,18 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
                 modifier = Modifier.weight(1f).focusRequester(focus),
             )
         }
+        if (query.isEmpty() && target !is PickTarget.Favourite && target != PickTarget.Origin) {
+            KindChips(if (parkFor != null) listOf(PlaceKind.PARKING) else PlaceKind.entries, kind) { k -> if (kind == k) attempt++ else kind = k }
+        }
         LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
             if (target == PickTarget.Origin) item {
                 PlaceRow(Icons.Filled.MyLocation, "Current location", null, null) { vm.useCurrentLocationAsOrigin(); onDone() }
             }
             error?.let { item { Text("Couldn't search. $it", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp)) } }
-            if (query.isBlank()) {
+            val k = kind
+            if (query.isEmpty() && k != null) {
+                foundPlaces(k, found, loading, units, near = if (parkFor != null) "your stop" else "you") { choose(it.place) }
+            } else if (query.isBlank()) {
                 if (favourites.isNotEmpty()) item { SectionLabel("Favourites", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
                 items(favourites, key = { "f" + it.id }) { f ->
                     PlaceRow(categoryIcon(f.category), f.place.label, f.place.address, distanceText(here, f.place.latLng, units)) { choose(f.place, f.arrivalPoint) }
@@ -172,12 +216,58 @@ fun SearchScreen(vm: BuilderViewModel, onDone: () -> Unit) {
             }
             item {
                 Text(
-                    (if (context.graph.settings.current.usesStadia) "Search by Stadia Maps" else "Search by Photon") + " · © OpenStreetMap contributors",
+                    when {
+                        kind != null && query.isEmpty() -> "Places from OpenFreeMap; opening hours aren't known"
+                        context.graph.settings.current.usesStadia -> "Search by Stadia Maps"
+                        else -> "Search by Photon"
+                    } + " · © OpenStreetMap contributors",
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),
                 )
             }
         }
+    }
+}
+
+internal fun kindIcon(k: PlaceKind): ImageVector = when (k) {
+    PlaceKind.PETROL -> Icons.Filled.LocalGasStation
+    PlaceKind.CHARGING -> Icons.Filled.EvStation
+    PlaceKind.COFFEE -> Icons.Filled.LocalCafe
+    PlaceKind.TOILETS -> Icons.Filled.Wc
+    PlaceKind.PARKING -> Icons.Filled.LocalParking
+}
+
+/** Petrol, charging, coffee, toilets, parking: one tap each. */
+@Composable
+internal fun KindChips(kinds: List<PlaceKind>, selected: PlaceKind?, onPick: (PlaceKind) -> Unit) {
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(kinds, key = { it.name }) { k ->
+            FilterChip(
+                selected = k == selected, onClick = { onPick(k) },
+                label = { Text(k.label, style = MaterialTheme.typography.titleSmall) },
+                leadingIcon = { Icon(kindIcon(k), null, Modifier.size(20.dp)) },
+                modifier = Modifier.heightIn(min = 44.dp),
+            )
+        }
+    }
+}
+
+/** "1.2 mi ahead · 80 yd off route", or how far away it is. */
+internal fun whereFound(f: FoundPlace, units: app.waypoint.trip.DistanceUnits): String {
+    val ahead = f.ahead ?: return "${Format.distance(f.off, units)} away"
+    return "${Format.distance(ahead, units)} ahead" + if (f.off < 40) " · on your route" else " · ${Format.distance(f.off, units)} off route"
+}
+
+internal fun LazyListScope.foundPlaces(
+    kind: PlaceKind, found: List<FoundPlace>?, loading: Boolean, units: app.waypoint.trip.DistanceUnits, near: String, onPick: (FoundPlace) -> Unit,
+) {
+    val along = found?.any { it.ahead != null } == true
+    if (!found.isNullOrEmpty()) item { SectionLabel(if (along) "${kind.label} on your way" else "${kind.label} near $near", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp)) }
+    items(found.orEmpty(), key = { "k" + Repository.placeKey(it.place) }) { f ->
+        PlaceRow(kindIcon(kind), f.place.label, whereFound(f, units), null) { onPick(f) }
+    }
+    if (found?.isEmpty() == true && !loading) item {
+        Text("No ${kind.label.lowercase()} found near $near on the map.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
     }
 }
 

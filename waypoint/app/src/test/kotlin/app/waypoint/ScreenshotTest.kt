@@ -45,6 +45,7 @@ import app.waypoint.ui.ArrivalCard
 import app.waypoint.ui.FloatingRightButtons
 import app.waypoint.ui.BuilderViewModel
 import app.waypoint.ui.PlanState
+import app.waypoint.ui.foundPlaces
 import app.waypoint.ui.LocalMapRendering
 import app.waypoint.ui.TimelineList
 import app.waypoint.ui.TransitRideCard
@@ -160,6 +161,19 @@ class ScreenshotTest {
     private fun planner(name: String, dark: Boolean = false, show: (BuilderViewModel) -> Unit) {
         val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also(show)
         shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** One tap: petrol on the way. */
+    @Test
+    fun petrolOnTheWay() = shoot("22-petrol-on-the-way") {
+        fun f(name: String, ahead: Double, off: Double) = app.waypoint.providers.FoundPlace(app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(ahead, off), name), app.waypoint.providers.PlaceKind.PETROL, ahead, off)
+        Column(Modifier.padding(top = 16.dp)) {
+            app.waypoint.ui.KindChips(app.waypoint.providers.PlaceKind.entries, app.waypoint.providers.PlaceKind.PETROL) {}
+            androidx.compose.foundation.lazy.LazyColumn {
+                val list = listOf(f("Tesco Esso Express", 1900.0, 20.0), f("BP", 4800.0, 210.0), f("Shell", 9300.0, 90.0))
+                foundPlaces(app.waypoint.providers.PlaceKind.PETROL, list, false, app.waypoint.trip.DistanceUnits.MILES, "you") {}
+            }
+        }
     }
 
     /** A place found on the way: when to go there, and what each choice adds. */

@@ -59,6 +59,56 @@ object Geo {
         return out
     }
 
+    /** Where [p] is beside a line: [along] metres from its start, [off] metres to the side, nearest at [at]. */
+    data class Beside(val along: Double, val off: Double, val at: LatLng, val segment: Int)
+
+    /** The nearest place on [line] to [p] (null for an empty line). Flat-earth, fine at town scale. */
+    fun beside(line: List<LatLng>, p: LatLng): Beside? {
+        if (line.isEmpty()) return null
+        if (line.size == 1) return Beside(0.0, distanceMeters(line[0], p), line[0], 0)
+        val kx = cos(p.lat.toRadians())
+        var best: Beside? = null
+        var before = 0.0
+        for (i in 0 until line.lastIndex) {
+            val a = line[i]
+            val b = line[i + 1]
+            val length = distanceMeters(a, b)
+            val dx = (b.lng - a.lng) * kx
+            val dy = b.lat - a.lat
+            val len2 = dx * dx + dy * dy
+            val t = if (len2 == 0.0) 0.0 else (((p.lng - a.lng) * kx * dx + (p.lat - a.lat) * dy) / len2).coerceIn(0.0, 1.0)
+            val at = LatLng(a.lat + (b.lat - a.lat) * t, a.lng + (b.lng - a.lng) * t)
+            val off = distanceMeters(at, p)
+            if (best == null || off < best.off) best = Beside(before + length * t, off, at, i)
+            before += length
+        }
+        return best
+    }
+
+    /** What's left of [line] from where [here] is beside it. */
+    fun ahead(line: List<LatLng>, here: LatLng): List<LatLng> {
+        val b = beside(line, here) ?: return emptyList()
+        return listOf(b.at) + line.drop(b.segment + 1)
+    }
+
+    /** The first [meters] of [line]. */
+    fun first(line: List<LatLng>, meters: Double): List<LatLng> {
+        var left = meters
+        val out = mutableListOf<LatLng>()
+        for ((i, p) in line.withIndex()) {
+            if (i > 0) {
+                val d = distanceMeters(line[i - 1], p)
+                if (d >= left) {
+                    val f = if (d == 0.0) 0.0 else left / d
+                    return out + LatLng(line[i - 1].lat + (p.lat - line[i - 1].lat) * f, line[i - 1].lng + (p.lng - line[i - 1].lng) * f)
+                }
+                left -= d
+            }
+            out += p
+        }
+        return out
+    }
+
     /** True when any part of [line] lies inside [polygon] (sampled every 50 m). */
     fun lineEnters(line: List<LatLng>, polygon: List<LatLng>): Boolean =
         resample(line, 50.0).any { contains(polygon, it) }

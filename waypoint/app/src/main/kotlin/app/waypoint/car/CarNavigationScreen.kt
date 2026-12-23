@@ -1,5 +1,7 @@
 package app.waypoint.car
 
+import app.waypoint.providers.PlaceKind
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -217,8 +219,20 @@ class CarStopListScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): Template {
         val s = session.state.value
         val list = ItemList.Builder()
-        s.plan?.trip?.stops?.forEachIndexed { i, stop ->
-            val leg = s.plan.legs.getOrNull(i)
+        // The car decides how many rows fit; what's behind you is left out first.
+        var room = carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        if (s.active && s.stopCount < app.waypoint.trip.Trip.MAX_STOPS) {
+            room--
+            list.addItem(
+                Row.Builder().setTitle("Add a stop on the way").addText(PlaceKind.entries.joinToString(" · ") { it.label })
+                    .setBrowsable(true).setOnClickListener { screenManager.push(CarFindScreen(carContext)) }.build(),
+            )
+        }
+        val stops = s.plan?.trip?.stops.orEmpty()
+        val from = (s.stopNumber - 1).coerceAtMost((stops.size - room).coerceAtLeast(0))
+        stops.forEachIndexed { i, stop ->
+            if (i !in from until from + room) return@forEachIndexed
+            val leg = s.plan?.legs?.getOrNull(i)
             list.addItem(
                 Row.Builder()
                     .setTitle("${i + 1}. ${stop.place.label}" + if (i + 1 == s.stopNumber) " (current)" else "")

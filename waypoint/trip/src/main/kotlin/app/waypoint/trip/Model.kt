@@ -233,6 +233,16 @@ sealed interface Segment {
 
 }
 
+/** The line this part follows on the map. */
+val Segment.line: List<LatLng>
+    get() = when (this) {
+        is Segment.Drive -> route.geometry
+        is Segment.Cycle -> route.geometry
+        is Segment.Walk -> geometry
+        is Segment.TransitRide -> geometry.ifEmpty { listOf(board.latLng, alight.latLng) }
+        is Segment.Park -> emptyList()
+    }
+
 @Serializable
 data class TransitStop(val name: String, val latLng: LatLng, val id: String? = null)
 

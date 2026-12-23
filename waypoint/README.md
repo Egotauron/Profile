@@ -105,7 +105,7 @@ If a trip is already running when the car connects, the car opens straight on it
 - **Start:** turn-by-turn by voice. Music ducks while it speaks.
   - The top bar shows *Stop 2 of 5*, the music chip (tap to open your player; long-press to choose a default one) and ⋯ (*Open in Google Maps / Organic Maps / OsmAnd*, mute, *End trip*).
   - At each stop you get an Auto countdown (*Start now · Pause*) or a Manual card (*Start next leg · Skip next stop*).
-- **Changing your mind on the way:** *Add a stop* (map button or ⋯) finds a place and asks when to go: next, or after any stop still ahead, with the time each adds. ⋯ → *Skip …* drops the stop you're heading to. Only what comes after the change is planned again, and a new way from here starts in the direction you're facing. On a bus or train, the next stop can't be changed until you're off.
+- **Changing your mind on the way:** *Add a stop* (map button or ⋯) finds a place (petrol, charging, coffee, toilets and parking on the way are one tap; also in Android Auto, under ⋯) and asks when to go: next, or after any stop still ahead, with the time each adds. ⋯ → *Skip …* drops the stop you're heading to. Only what comes after the change is planned again, and a new way from here starts in the direction you're facing. On a bus or train, the next stop can't be changed until you're off.
 - **Transit legs:** you walk to the stop with guidance. The app shows TfL live arrivals while you wait, alerts *Get off at the next stop*, and re-plans if you miss the connection.
 - **Music:** in Settings → *Music when a trip starts*, choose to resume what you last played or play a playlist from your default player. Players that don't let other apps browse them fall back to resuming.
 - **ULEZ:** turn off *My car meets the ULEZ standards* in Settings if it doesn't; London drives then show a ULEZ warning.
@@ -165,6 +165,7 @@ cargo run --release -- ../../providers/build/simulation/routes   # or ../../trip
 - **The charge-zone and ULEZ boundaries are hand-drawn.** The charge zone runs just inside the Inner Ring Road (Mon–Fri 07–18; weekends and bank holidays 12–18); the ULEZ uses the rough Greater London outline. One-off bank holidays aren't included; check TfL before relying on it. Driving *around* the charge zone needs a routing server that accepts large polygons, which the public one doesn't.
 - **Organic Maps only gets the next stop.** Its link format has no intermediate stops. Google Maps and OsmAnd get them all.
 - **Shop and restaurant search is weaker than Google's** (Photon). Star the places you use.
+- **One-tap places come from the map tiles** (OpenStreetMap), so opening hours and prices aren't known, and a place can be missing or closed for good.
 - **TfL doesn't give positions for intermediate stops.** In London, *get off next stop* fires by distance to your stop rather than by stop count.
 - **The APK is large (~80 MB per CPU type)** because code shrinking (R8) is off. It needs keep rules for Ferrostar's native bindings that haven't been tested on a device.
 

@@ -21,7 +21,7 @@ To do its job, Waypoint sends requests straight from your phone to these service
 
 | Service | What it receives | Why |
 |---|---|---|
-| [OpenFreeMap](https://openfreemap.org) | The map area you're looking at | Drawing the map |
+| [OpenFreeMap](https://openfreemap.org) | The map area you're looking at, and the areas along your route when you search for petrol, coffee and so on | Drawing the map and finding those places |
 | [Stadia Maps](https://stadiamaps.com), with [Photon by komoot](https://photon.komoot.io) as backup | What you type in search, your current position (to show nearby results first), and the points you pick on the map | Finding places and addresses |
 | [Valhalla (FOSSGIS)](https://valhalla.openstreetmap.de) or [Stadia Maps](https://stadiamaps.com) | Your start point, your stops and how you're travelling | Planning routes and re-routing during navigation |
 | [Transport for London](https://tfl.gov.uk) | Start and end points of public transport legs in London, and the stops you wait at | London journeys and live arrivals |

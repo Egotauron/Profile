@@ -1,5 +1,6 @@
 package app.waypoint
 
+import app.waypoint.providers.PlacesAlong
 import app.waypoint.calls.CallController
 import android.app.Application
 import android.app.NotificationChannel
@@ -85,6 +86,9 @@ class AppGraph(val app: Application) {
         get() = settings.current.let {
             if (it.usesStadia) ValhallaRouteProvider.Endpoint.stadia(it.effectiveStadiaKey) else ValhallaRouteProvider.Endpoint.FOSSGIS
         }
+
+    /** Petrol, coffee, toilets… along the way or nearby, from the map's own tiles. */
+    val placesAlong by lazy { PlacesAlong(http) }
 
     fun routes() = ValhallaRouteProvider(routeEndpoint, http)
 
