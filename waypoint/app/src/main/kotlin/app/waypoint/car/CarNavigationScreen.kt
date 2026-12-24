@@ -1,5 +1,7 @@
 package app.waypoint.car
 
+import app.waypoint.providers.PlaceKind
+import androidx.car.app.constraints.ConstraintManager
 import androidx.car.app.CarContext
 import androidx.car.app.Screen
 import androidx.car.app.model.Action
@@ -29,7 +31,6 @@ import app.waypoint.session.SessionState
 import app.waypoint.trip.StopWait
 import app.waypoint.trip.TripPhase
 import app.waypoint.ui.Format
-import app.waypoint.ui.MapStyles
 import app.waypoint.ui.TripLayers
 import androidx.compose.runtime.remember
 import com.stadiamaps.ferrostar.maplibreui.routeline.RouteOverlayBuilder
@@ -108,17 +109,16 @@ class CarNavigationScreen(carContext: CarContext) : ComposableScreen(carContext,
         if (s.segment is SegmentUi.Guiding && s.atStop == null) {
             val state = rememberNavigationMapState()
             SideEffect { mapState = state }
-            app.waypoint.ui.MapAppearance(graph.settings.current) {
+            app.waypoint.ui.MapAppearance(graph.settings.current, dark) {
                 CarAppNavigationView(
                     modifier = Modifier.fillMaxSize(),
-                    styleUrl = if (dark) MapStyles.NIGHT else graph.settings.current.dayMap.url,
+                    styleUrl = graph.settings.current.mapUrl(dark),
                     navigationMapState = state,
                     viewModel = session.mapViewModel,
-                    // The route in the colour chosen in Settings, Appearance.
-                    routeOverlayBuilder = remember {
-                        val colour = androidx.compose.ui.graphics.Color(graph.settings.current.routeColour.argb)
-                        RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = colour) } })
-                    },
+                    // The route in the colour and width chosen in Settings.
+                    routeOverlayBuilder = app.waypoint.ui.LocalLook.current.let { look -> remember(look) {
+                        RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = look.route, lineWidth = look.guidedWidth) } })
+                    } },
                     surfaceAreaTracker = surfaceTracker,
                 ) { _ ->
                     // Ferrostar draws the step being guided; this adds the rest of the trip.
@@ -128,7 +128,7 @@ class CarNavigationScreen(carContext: CarContext) : ComposableScreen(carContext,
         } else {
             SideEffect { mapState = null }
             val focus = s.legIndex ?: s.atStop?.let { it.stopIndex + 1 }
-            app.waypoint.ui.MapAppearance(graph.settings.current) {
+            app.waypoint.ui.MapAppearance(graph.settings.current, dark) {
                 TripMap(
                     Modifier.fillMaxSize(), s.plan?.trip, s.plan, s.plan?.start, dark, user = s.userLocation, focusLeg = focus,
                     fromLeg = focus ?: 0, afterSegment = if (s.legIndex != null) s.segmentIndex - 1 else -1,
@@ -217,8 +217,20 @@ class CarStopListScreen(carContext: CarContext) : Screen(carContext) {
     override fun onGetTemplate(): Template {
         val s = session.state.value
         val list = ItemList.Builder()
-        s.plan?.trip?.stops?.forEachIndexed { i, stop ->
-            val leg = s.plan.legs.getOrNull(i)
+        // The car decides how many rows fit; what's behind you is left out first.
+        var room = carContext.getCarService(ConstraintManager::class.java).getContentLimit(ConstraintManager.CONTENT_LIMIT_TYPE_LIST)
+        if (s.active && s.stopCount < app.waypoint.trip.Trip.MAX_STOPS) {
+            room--
+            list.addItem(
+                Row.Builder().setTitle("Add a stop on the way").addText(PlaceKind.entries.joinToString(" · ") { it.label })
+                    .setBrowsable(true).setOnClickListener { screenManager.push(CarFindScreen(carContext)) }.build(),
+            )
+        }
+        val stops = s.plan?.trip?.stops.orEmpty()
+        val from = (s.stopNumber - 1).coerceAtMost((stops.size - room).coerceAtLeast(0))
+        stops.forEachIndexed { i, stop ->
+            if (i !in from until from + room) return@forEachIndexed
+            val leg = s.plan?.legs?.getOrNull(i)
             list.addItem(
                 Row.Builder()
                     .setTitle("${i + 1}. ${stop.place.label}" + if (i + 1 == s.stopNumber) " (current)" else "")

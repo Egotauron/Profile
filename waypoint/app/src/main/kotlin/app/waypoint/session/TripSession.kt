@@ -1,5 +1,8 @@
 package app.waypoint.session
 
+import app.waypoint.trip.line
+import app.waypoint.providers.PlaceKind
+import app.waypoint.providers.FoundPlace
 import android.app.Application
 import android.app.NotificationManager
 import android.content.Intent
@@ -433,6 +436,34 @@ class TripSession(private val app: Application, private val graph: AppGraph) : T
         // The trip may have moved past the chosen place while you were choosing: then it's next.
         val first = _state.value.insertPoints.first
         Change(changed(plan, phase, stop, maxOf(at, first)), maxOf(at, first), "${stop.place.label} added")
+    }
+
+    /** The way still to go from [here]: the route being guided (as re-routed), then the rest of the plan. */
+    private fun wayAhead(here: LatLng): List<LatLng> {
+        val plan = runtime?.plan ?: return emptyList()
+        val s = _state.value
+        val i = s.legIndex ?: return listOf(here) + plan.legs.drop(s.insertPoints.first).flatMap { l -> l.segments.flatMap { it.line } }
+        val leg = plan.legs[i]
+        val guided = if (s.segment is SegmentUi.Guiding) navigationViewModel.navigationUiState.value.routeGeometry?.map { LatLng(it.lat, it.lng) } else null
+        val current = guided?.takeIf { it.size > 1 } ?: leg.segments.getOrNull(s.segmentIndex)?.line.orEmpty()
+        return Geo.ahead(current, here) + leg.segments.drop(s.segmentIndex + 1).flatMap { it.line } + plan.legs.drop(i + 1).flatMap { l -> l.segments.flatMap { it.line } }
+    }
+
+    /**
+     * [kind] of place along the way ahead; near you if there's none along it, or on public
+     * transport (you can't stop the bus for a coffee).
+     */
+    suspend fun findOnTheWay(kind: PlaceKind): List<FoundPlace> {
+        val here = _state.value.userLocation ?: location.lastLocation()?.toLatLng() ?: throw IllegalStateException("Waiting for your location.")
+        val mode = _state.value.let { s -> s.plan?.legs?.getOrNull(s.legIndex ?: s.insertPoints.first)?.mode }
+        val along = when (mode) {
+            // Driving, not the one you're passing right now.
+            TravelMode.DRIVE -> graph.placesAlong.ahead(kind, wayAhead(here), width = 500.0, skip = 300.0)
+            TravelMode.CYCLE -> graph.placesAlong.ahead(kind, wayAhead(here), width = 250.0, skip = 50.0)
+            TravelMode.WALK -> graph.placesAlong.ahead(kind, wayAhead(here), width = 150.0, skip = 0.0)
+            else -> emptyList()
+        }
+        return along.ifEmpty { graph.placesAlong.near(kind, here) }
     }
 
     /** Drops the stop you're on the way to and carries on to the one after it. */

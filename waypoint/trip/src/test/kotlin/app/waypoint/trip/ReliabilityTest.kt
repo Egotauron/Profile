@@ -124,4 +124,57 @@ class ReliabilityTest {
         assertNull(StopOrder.suggest(home, stops.take(2)))
         assertNull(StopOrder.suggest(home, stops.map { it.copy(leaveVehicle = true) }))
     }
+
+    /** Drive times as given; straight lines would say something else. */
+    private class Times(private val table: List<List<Double?>>?) : DriveTimes {
+        override suspend fun between(points: List<LatLng>) = table ?: throw ServiceUnreachableException("down")
+    }
+
+    @Test
+    fun theShortestTripGoesByDriveTimesAndEndsWhereYouSay() = runTest {
+        val drive = trip(stop("a", a), stop("b", b), stop("c", c), mode = ModeChoice.Fixed(TravelMode.DRIVE))
+        assertTrue(ShortestTrip.possible(drive))
+        // start, a, b, c. a is close but across a mountain from b; b then c then a is quickest.
+        val times = Times(listOf(
+            listOf(0.0, 900.0, 600.0, 2000.0),
+            listOf(900.0, 0.0, 5000.0, 600.0),
+            listOf(600.0, 5000.0, 0.0, 600.0),
+            listOf(2000.0, 600.0, 600.0, 0.0),
+        ))
+        val on = ShortestTrip.turnOn(drive)
+        assertEquals("c", on.endAt)
+        // Ending at c: b first costs 600+5000+600; a first 900+5000+600. Anywhere: b, c, a at 1800.
+        val fixed = ShortestTrip.order(on, home, times)
+        assertEquals(listOf("b", "a", "c"), fixed.trip.stops.map { it.id })
+        assertEquals(300, fixed.saves.inWholeSeconds)
+        val anywhere = ShortestTrip.order(on.copy(endAt = null), home, times)
+        assertEquals(listOf("b", "c", "a"), anywhere.trip.stops.map { it.id })
+        assertEquals(4700, anywhere.saves.inWholeSeconds)
+        assertTrue(anywhere.byRoad)
+        // Doing it again changes nothing, and turning it off brings your order back, additions last.
+        assertEquals(anywhere, ShortestTrip.order(anywhere.trip, home, times))
+        val more = anywhere.trip.copy(stops = anywhere.trip.stops + stop("d", a))
+        assertEquals(listOf("a", "b", "c", "d"), ShortestTrip.turnOff(more).stops.map { it.id })
+    }
+
+    @Test
+    fun theShortestTripStillWorksWithoutDriveTimes() = runTest {
+        val drive = ShortestTrip.turnOn(trip(stop("c", c), stop("a", a), stop("b", b), mode = ModeChoice.Fixed(TravelMode.DRIVE)))
+        val r = ShortestTrip.order(drive.copy(endAt = null), home, Times(null))
+        assertEquals(listOf("a", "b", "c"), r.trip.stops.map { it.id })
+        assertFalse(r.byRoad)
+        // No way by road between two of them (null): not fatal, just unattractive.
+        val gaps = Times(List(4) { i -> List(4) { j -> if (i == 1 && j == 2) null else 60.0 } })
+        assertEquals(3, ShortestTrip.order(drive, home, gaps).trip.stops.toSet().size)
+        // …and it doesn't claim real drive times when the order you entered has a guessed one in it.
+        assertFalse(ShortestTrip.order(trip(stop("a", a), stop("b", b), mode = ModeChoice.Fixed(TravelMode.DRIVE)).let(ShortestTrip::turnOn), home, gaps).byRoad)
+        // Two stops can swap when you can finish anywhere.
+        val two = ShortestTrip.turnOn(trip(stop("c", c), stop("a", a), mode = ModeChoice.Fixed(TravelMode.DRIVE)))
+        assertEquals(listOf("a", "c"), ShortestTrip.order(two.copy(endAt = null), home, Times(null)).trip.stops.map { it.id })
+        assertEquals(listOf("c", "a"), ShortestTrip.order(two, home, Times(null)).trip.stops.map { it.id })
+        // Only when it's all driving, with the car always along.
+        assertFalse(ShortestTrip.possible(trip(stop("a", a), stop("b", b))))
+        assertFalse(ShortestTrip.possible(two.copy(stops = two.stops.map { it.copy(leaveVehicle = true) })))
+        assertFalse(ShortestTrip.possible(two.copy(stops = two.stops.take(1))))
+    }
 }

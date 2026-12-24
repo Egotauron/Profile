@@ -80,7 +80,7 @@ import com.stadiamaps.ferrostar.composeui.theme.TripProgressViewTheme
 import kotlin.time.Duration
 import kotlin.time.Instant
 
-// Navigation chrome in the style of Google Maps: a green instruction banner, round map buttons on
+// Navigation chrome in the style of Google Maps: an instruction banner, round map buttons on
 // the right, the street you're on just above a bottom sheet with the ETA, and a media panel.
 
 object NavColors {
@@ -90,22 +90,24 @@ object NavColors {
 
     /** The instruction banner, in the chosen palette (Settings, Appearance). */
     @Composable
-    fun banner(): Color = LocalAccent.current.banner
+    fun banner(): Color = LocalLook.current.banner
 
     @Composable
-    fun eta(): Color = LocalAccent.current.eta
+    fun eta(): Color = LocalLook.current.eta
 }
 
-/** Ferrostar's instruction banner, painted Google-green with white text. */
+/** Ferrostar's instruction banner in your colour and text size. */
 object WaypointNavTheme : NavigationUITheme {
     override val instructionRowTheme: InstructionRowTheme
         @Composable get() = object : InstructionRowTheme {
             override val distanceTextStyle: TextStyle
-                @Composable get() = MaterialTheme.typography.headlineMedium.merge(color = Color.White, fontWeight = FontWeight.Bold)
+                @Composable get() = (if (LocalLook.current.largeBannerText) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineMedium)
+                    .merge(color = LocalLook.current.onBanner, fontWeight = FontWeight.Bold)
             override val instructionTextStyle: TextStyle
-                @Composable get() = MaterialTheme.typography.titleLarge.merge(color = Color.White.copy(alpha = 0.92f))
+                @Composable get() = (if (LocalLook.current.largeBannerText) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleLarge)
+                    .merge(color = LocalLook.current.onBanner.copy(alpha = 0.92f))
             override val iconTintColor: Color
-                @Composable get() = Color.White
+                @Composable get() = LocalLook.current.onBanner
             override val backgroundColor: Color
                 @Composable get() = NavColors.banner()
         }
@@ -131,7 +133,7 @@ data class SheetInfo(
 )
 
 /**
- * Bottom sheet: ✕ to end the trip, the ETA in large green type with distance and arrival time,
+ * Bottom sheet: ✕ to end the trip, the ETA in large type with distance and arrival time,
  * the trip menu, and "Stop 2 of 5 · Name" underneath.
  */
 @Composable
@@ -249,7 +251,7 @@ fun RoundMapButton(label: String, onClick: () -> Unit, onLongClick: (() -> Unit)
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surface,
         shadowElevation = 6.dp,
-        modifier = Modifier.size(56.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
+        modifier = Modifier.size(LocalLook.current.buttonSize.dp).semantics { contentDescription = label }.clip(CircleShape).combinedClickable(onClickLabel = label, onClick = onClick, onLongClick = onLongClick),
     ) {
         Box(contentAlignment = Alignment.Center) { content() }
     }

@@ -50,9 +50,29 @@ data class AppSettings(
     /** Developer option: move along the route instead of using GPS. */
     val simulateLocation: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    /** Earlier versions' choices, used until [accentArgb] and [routeArgb] are chosen. */
     val palette: AccentPalette = AccentPalette.PINE,
     val routeColour: RouteColour = RouteColour.BLUE,
+    /** The colour of buttons, highlights, the ETA and (unless it has its own) the instruction banner. */
+    val accentArgb: Long? = null,
+    /** The accent from the phone's wallpaper (Android 12 and later), in place of [accentArgb]. */
+    val accentFromWallpaper: Boolean = false,
+    val surfaces: Surfaces = Surfaces.GREY,
+    /** The instruction banner, the route, you and the stops on the map; [Colours.MATCH]: the accent. */
+    val bannerArgb: Long = Colours.MATCH,
+    val routeArgb: Long? = null,
+    val markerArgb: Long = Colours.BLUE,
+    val stopArgb: Long = Colours.AMBER,
+    val routeWidth: RouteWidth = RouteWidth.NORMAL,
+    val markerSize: MarkerSize = MarkerSize.MEDIUM,
+    val bannerText: BannerText = BannerText.NORMAL,
+    val buttonSize: ButtonSize = ButtonSize.NORMAL,
+    /** Which buttons the map shows. */
+    val showMusicButton: Boolean = true,
+    val showCallButton: Boolean = true,
+    val showQuickButtons: Boolean = true,
     val dayMap: DayMap = DayMap.LIBERTY,
+    val nightMap: NightMap = NightMap.BLACK,
     /** Tilted (3D) view while following you on the navigation map; flat when off. */
     val tiltedMap: Boolean = true,
     /**
@@ -71,6 +91,23 @@ data class AppSettings(
     val effectiveStadiaKey: String get() = stadiaApiKey.trim().ifBlank { BuildConfig.STADIA_API_KEY }
     val effectiveTflKey: String get() = tflAppKey.trim().ifBlank { BuildConfig.TFL_APP_KEY }
     val usesStadia: Boolean get() = effectiveStadiaKey.isNotBlank()
+
+    val accent: Long get() = accentArgb ?: palette.accent
+    val route: Long get() = routeArgb ?: routeColour.argb
+
+    /** The map style to draw. */
+    fun mapUrl(dark: Boolean): String = if (dark) nightMap.url ?: dayMap.url else dayMap.url
+
+    /** Colours, map look and buttons back to how they came; everything else stays. */
+    fun withDefaultLook(): AppSettings = AppSettings().let { d ->
+        copy(
+            themeMode = d.themeMode, palette = d.palette, routeColour = d.routeColour, accentArgb = d.accentArgb,
+            accentFromWallpaper = d.accentFromWallpaper, surfaces = d.surfaces, bannerArgb = d.bannerArgb, routeArgb = d.routeArgb,
+            markerArgb = d.markerArgb, stopArgb = d.stopArgb, routeWidth = d.routeWidth, markerSize = d.markerSize,
+            bannerText = d.bannerText, buttonSize = d.buttonSize, showMusicButton = d.showMusicButton, showCallButton = d.showCallButton,
+            showQuickButtons = d.showQuickButtons, dayMap = d.dayMap, nightMap = d.nightMap, tiltedMap = d.tiltedMap,
+        )
+    }
 
     /** The navigation voice: off when either switch says so. */
     val voice: app.waypoint.session.VoiceMode

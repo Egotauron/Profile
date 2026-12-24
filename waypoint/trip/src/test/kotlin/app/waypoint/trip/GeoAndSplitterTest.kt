@@ -103,4 +103,19 @@ class GeoAndSplitterTest {
         assertEquals(line.last(), r.last())
         assertTrue(r.size in 11..13)
     }
+
+    @Test
+    fun theWayAheadStartsWhereYouAreBesideIt() {
+        // East along the equator: 0.01 degrees is about 1112 m.
+        val line = listOf(LatLng(0.0, 0.0), LatLng(0.0, 0.01), LatLng(0.0, 0.02))
+        val b = Geo.beside(line, LatLng(0.001, 0.015))!!
+        assertEquals(1668.0, b.along, 2.0)
+        assertEquals(111.2, b.off, 0.5)
+        assertEquals(1, b.segment)
+        val ahead = Geo.ahead(line, LatLng(0.001, 0.015))
+        assertEquals(556.0, Geo.lengthMeters(ahead), 2.0)
+        assertEquals(1000.0, Geo.lengthMeters(Geo.first(line, 1000.0)), 1.0)
+        assertEquals(line, Geo.first(line, 9999.0))
+        assertEquals(emptyList(), Geo.ahead(emptyList(), LatLng(0.0, 0.0)))
+    }
 }

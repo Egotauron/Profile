@@ -2,6 +2,9 @@
 
 package app.waypoint.ui
 
+import app.waypoint.trip.ShortestTrip
+import androidx.compose.material.icons.filled.SportsScore
+import androidx.compose.foundation.selection.toggleable
 import kotlinx.coroutines.delay
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -235,12 +238,11 @@ fun TripBuilderScreen(
                 MapButton(Icons.Filled.Bookmarks, "Saved", onSaved)
                 MapButton(Icons.Filled.Settings, "Settings", onSettings)
             }
-            QuickButtons(
+            if (settings.showQuickButtons) QuickButtons(
                 favourites,
                 onGo = vm::directionsTo,
                 onSet = { category -> onSearch(PickTarget.Favourite(category)) },
                 onChooseThird = { choosingThird = true },
-                modifier = Modifier.padding(horizontal = 12.dp),
             )
             }
             FloatingRightButtons(panelTop, Modifier.statusBarsPadding().padding(end = 12.dp)) {
@@ -344,7 +346,8 @@ fun TripBuilderScreen(
                 ) {
                     item { TripModeBar(vm, trip) }
                     item { StartAndTime(vm, trip, onSearch) }
-                    if (trip.stops.size > 2) item { OrderSuggestion(vm, trip, here) }
+                    if (ShortestTrip.possible(trip)) item { ShortestTripOption(vm, trip, planState is PlanState.Planning) }
+                    else if (trip.stops.size > 2) item { OrderSuggestion(vm, trip, here) }
                     itemsIndexed(trip.stops, key = { _, st -> st.id }) { i, stop ->
                         StopCard(vm, trip, stop, i, plan?.legs?.firstOrNull { it.toStopId == stop.id }, onSearch)
                     }
@@ -465,6 +468,48 @@ private fun StartAndTime(vm: BuilderViewModel, trip: Trip, onSearch: (PickTarget
             },
         )
     }
+}
+
+/** Driving to several places: let Waypoint order them for the least driving, and say where to finish. */
+@Composable
+private fun ShortestTripOption(vm: BuilderViewModel, trip: Trip, planning: Boolean) {
+    val result by vm.shortestResult.collectAsState()
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = if (trip.shortest) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 12.dp, top = 6.dp, bottom = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().toggleable(trip.shortest, role = Role.Switch) { vm.setShortest(it) },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Icon(Icons.Filled.Route, null, Modifier.size(22.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Shortest trip", style = MaterialTheme.typography.titleMedium)
+                    Text(shortestText(trip, result, planning), style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(trip.shortest, onCheckedChange = null)
+            }
+            if (trip.shortest) {
+                val end = trip.stops.firstOrNull { it.id == trip.endAt }
+                MenuChip(
+                    label = "Finish: ${end?.place?.label ?: "anywhere"}",
+                    selected = end != null,
+                    icon = Icons.Filled.SportsScore,
+                    options = listOf(MenuOption<String?>("Anywhere (shortest)", null)) + ShortestTrip.inEnteredOrder(trip).map { MenuOption<String?>(it.place.label, it.id) },
+                    onPick = vm::finishAt,
+                )
+            }
+        }
+    }
+}
+
+internal fun shortestText(trip: Trip, result: ShortestTrip.Result?, planning: Boolean): String = when {
+    !trip.shortest -> "Put the stops in the order with the least driving"
+    result == null || (planning && result.trip != trip) -> "Working out the best order…"
+    !result.byRoad -> "Partly ordered by distance: some drive times weren't available"
+    result.saves < 1.minutes -> "Your order was already the shortest"
+    else -> "Saves ${Format.duration(result.saves)} of driving"
 }
 
 /** Offers a clearly shorter order for the stops; once used, offers the old one back. */

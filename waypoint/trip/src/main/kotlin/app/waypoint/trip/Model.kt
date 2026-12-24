@@ -20,13 +20,19 @@ data class Trip(
     val origin: Origin = Origin.CurrentLocation,
     /** Leave now / depart at / arrive by. */
     val time: TimeConstraint = TimeConstraint.LeaveNow,
-    /** Your order, max [MAX_STOPS], never reordered by the app; last = destination. */
+    /** Your order, max [MAX_STOPS], reordered only when you ask ([shortest]); last = destination. */
     val stops: List<Stop> = emptyList(),
     /** How to travel when a stop doesn't say. */
     val defaultMode: ModeChoice = ModeChoice.Fixed(TravelMode.DRIVE),
     val defaultContinuation: Continuation = Continuation.Auto,
     /** Expected time at each stop. */
     val defaultStay: Duration = Duration.ZERO,
+    /** "Shortest trip": the app orders the stops for the least driving ([ShortestTrip]). */
+    val shortest: Boolean = false,
+    /** With [shortest]: the stop to finish at; null = wherever is quickest. */
+    val endAt: String? = null,
+    /** With [shortest]: the stops' ids in the order you entered, to go back to. */
+    val entered: List<String> = emptyList(),
 ) {
     init {
         require(stops.size <= MAX_STOPS) { "A trip has at most $MAX_STOPS stops" }
@@ -232,6 +238,16 @@ sealed interface Segment {
     }
 
 }
+
+/** The line this part follows on the map. */
+val Segment.line: List<LatLng>
+    get() = when (this) {
+        is Segment.Drive -> route.geometry
+        is Segment.Cycle -> route.geometry
+        is Segment.Walk -> geometry
+        is Segment.TransitRide -> geometry.ifEmpty { listOf(board.latLng, alight.latLng) }
+        is Segment.Park -> emptyList()
+    }
 
 @Serializable
 data class TransitStop(val name: String, val latLng: LatLng, val id: String? = null)

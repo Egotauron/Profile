@@ -1,5 +1,12 @@
 package app.waypoint
 
+import app.waypoint.data.NightMap
+import app.waypoint.data.MarkerSize
+import app.waypoint.data.ButtonSize
+import app.waypoint.data.Surfaces
+import app.waypoint.data.Colours
+import app.waypoint.data.ThemeMode
+import app.waypoint.data.AppSettings
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -45,6 +52,7 @@ import app.waypoint.ui.ArrivalCard
 import app.waypoint.ui.FloatingRightButtons
 import app.waypoint.ui.BuilderViewModel
 import app.waypoint.ui.PlanState
+import app.waypoint.ui.foundPlaces
 import app.waypoint.ui.LocalMapRendering
 import app.waypoint.ui.TimelineList
 import app.waypoint.ui.TransitRideCard
@@ -85,10 +93,10 @@ class ScreenshotTest {
         override fun confirm(action: UserAction) = Unit
     }
 
-    private fun shoot(name: String, dark: Boolean = false, before: () -> Unit = {}, content: @Composable () -> Unit) {
+    private fun shoot(name: String, dark: Boolean = false, before: () -> Unit = {}, settings: AppSettings = AppSettings(), content: @Composable () -> Unit) {
         rule.setContent {
             CompositionLocalProvider(LocalMapRendering provides false) {
-                WaypointTheme(dark = dark) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() } }
+                WaypointTheme(dark = dark, settings = settings) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) { content() } }
             }
         }
         rule.waitForIdle()
@@ -160,6 +168,27 @@ class ScreenshotTest {
     private fun planner(name: String, dark: Boolean = false, show: (BuilderViewModel) -> Unit) {
         val vm = BuilderViewModel(ApplicationProvider.getApplicationContext()).also(show)
         shoot(name, dark) { TripBuilderScreen(vm, dark = dark, onSearch = {}, onTimeline = {}, onStart = {}, onSaved = {}, onSettings = {}) }
+    }
+
+    /** Driving to several places: the shortest order, and where to finish. */
+    @Test
+    fun shortestTrip() = planner("1g-shortest-trip", dark = true) { vm ->
+        val s = plan.trip.stops.take(4).map { it.copy(modeToHere = null, leaveVehicle = false, continuation = null, stay = null) }
+        vm.showForPreview(app.waypoint.trip.ShortestTrip.turnOn(plan.trip.copy(name = null, stops = s, time = app.waypoint.trip.TimeConstraint.LeaveNow)), null, plan.start)
+        vm.showStateForPreview(PlanState.Ready(singlePlan()))
+    }
+
+    /** One tap: petrol on the way. */
+    @Test
+    fun petrolOnTheWay() = shoot("22-petrol-on-the-way") {
+        fun f(name: String, ahead: Double, off: Double) = app.waypoint.providers.FoundPlace(app.waypoint.trip.Place(null, app.waypoint.trip.LatLng(ahead, off), name), app.waypoint.providers.PlaceKind.PETROL, ahead, off)
+        Column(Modifier.padding(top = 16.dp)) {
+            app.waypoint.ui.KindChips(app.waypoint.providers.PlaceKind.entries, app.waypoint.providers.PlaceKind.PETROL) {}
+            androidx.compose.foundation.lazy.LazyColumn {
+                val list = listOf(f("Tesco Esso Express", 1900.0, 20.0), f("BP", 4800.0, 210.0), f("Shell", 9300.0, 90.0))
+                foundPlaces(app.waypoint.providers.PlaceKind.PETROL, list, false, app.waypoint.trip.DistanceUnits.MILES, "you") {}
+            }
+        }
     }
 
     /** A place found on the way: when to go there, and what each choice adds. */
@@ -411,9 +440,9 @@ class ScreenshotTest {
         Box(Modifier.fillMaxSize()) {
             TripMap(Modifier.fillMaxSize(), null, null, null, dark = false)
             Column(Modifier.padding(top = 56.dp)) {
-                app.waypoint.ui.QuickButtons(sampleFavourites, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+                app.waypoint.ui.QuickButtons(sampleFavourites, onGo = {}, onSet = {}, onChooseThird = {})
                 Spacer(Modifier.height(12.dp))
-                app.waypoint.ui.QuickButtons(sampleFavourites.drop(2).map { it.copy(quick = false) }, onGo = {}, onSet = {}, onChooseThird = {}, modifier = Modifier.padding(horizontal = 12.dp))
+                app.waypoint.ui.QuickButtons(sampleFavourites.drop(2).map { it.copy(quick = false) }, onGo = {}, onSet = {}, onChooseThird = {})
             }
             app.waypoint.ui.FavouriteCard(sampleFavourites[3], Modifier.align(Alignment.BottomCenter).padding(12.dp), onDirections = {}, onEdit = {}, onClose = {})
         }
@@ -479,17 +508,40 @@ class ScreenshotTest {
         }
     }
 
-    /** Settings, Appearance: Ocean with an orange route (light), and the preview in Berry (dark). */
+    private fun shootSettings(name: String, look: AppSettings, dark: Boolean, page: app.waypoint.ui.SettingsPage?) {
+        val store = (ApplicationProvider.getApplicationContext<android.app.Application>() as WaypointApp).graph.settings
+        store.update { look }
+        shoot(name, dark = dark, settings = look) {
+            if (page == null) app.waypoint.ui.SettingsScreen(onOpen = {}) {} else app.waypoint.ui.SettingsPageScreen(page, onLicences = {}) {}
+        }
+        store.update { AppSettings() }
+    }
+
     @Test
-    fun appearance() = shoot("15-appearance") {
-        val chosen = app.waypoint.data.AppSettings(palette = app.waypoint.data.AccentPalette.OCEAN, routeColour = app.waypoint.data.RouteColour.ORANGE)
-        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            WaypointTheme(dark = false, palette = chosen.palette, route = chosen.routeColour) {
-                Surface(color = MaterialTheme.colorScheme.background) { app.waypoint.ui.AppearanceSettings(chosen) {} }
-            }
-            WaypointTheme(dark = true, palette = app.waypoint.data.AccentPalette.BERRY, route = app.waypoint.data.RouteColour.GREEN) {
-                app.waypoint.ui.AppearancePreview()
-            }
+    fun settingsHome() = shootSettings("15-settings", AppSettings(themeMode = ThemeMode.DARK), true, null)
+
+    @Test
+    fun settingsColours() = shootSettings("15b-colours", AppSettings(themeMode = ThemeMode.DARK), true, app.waypoint.ui.SettingsPage.COLOURS)
+
+    /** A light banner (dark text), a colour of your own, black backgrounds and the sizes changed. */
+    @Test
+    fun settingsMap() = shootSettings(
+        "15c-map",
+        AppSettings(accentArgb = 0xFFD98C5F, bannerArgb = Colours.AMBER, surfaces = Surfaces.BLACK, buttonSize = ButtonSize.LARGE, markerSize = MarkerSize.LARGE, nightMap = NightMap.NAVY),
+        true, app.waypoint.ui.SettingsPage.MAP,
+    )
+
+    @Test
+    fun settingsRoutes() = shootSettings("15d-routes", AppSettings(avoidTolls = true), false, app.waypoint.ui.SettingsPage.ROUTES)
+
+    @Test
+    fun settingsAdvanced() = shootSettings("15e-advanced", AppSettings(accentArgb = Colours.PURPLE), false, app.waypoint.ui.SettingsPage.ADVANCED)
+
+    @Test
+    fun mixingAColour() = shoot("15f-mixer", dark = true) {
+        // The dialog's own window isn't captured, so its content is drawn on a card.
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            androidx.compose.material3.Card { Column(Modifier.padding(24.dp)) { app.waypoint.ui.ColourMixer(0xFF1AA6B8) {} } }
         }
     }
 

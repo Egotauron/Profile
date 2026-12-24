@@ -122,4 +122,30 @@ class LiveServicesTest {
         assertEquals(2, plan.legs.size)
         assertTrue(plan.legs.none { Warning.NO_TRANSIT_MATCH in it.warnings })
     }
+
+    /** The one-tap searches along a real drive, London to Oxford, from the live map tiles. */
+    @Test
+    fun petrolAndCoffeeAlongARealDrive() = runBlocking {
+        live()
+        val way = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint.FOSSGIS)
+            .route(RouteRequest(TravelMode.DRIVE, listOf(LatLng(51.4873, -0.1690), LatLng(51.7520, -1.2577)))).legs.single().geometry
+        val finder = PlacesAlong(defaultHttpClient())
+        for (kind in PlaceKind.entries) {
+            val at = System.currentTimeMillis()
+            val found = finder.ahead(kind, way, 500.0, 300.0)
+            println("$kind ${System.currentTimeMillis() - at} ms: " + found.joinToString { "${it.place.label} (${it.ahead!!.toInt()} m, ${it.off.toInt()} off)" })
+            assertTrue(found.isNotEmpty(), "$kind")
+            assertTrue(found.all { it.off <= 500 && it.ahead!! >= 300 })
+        }
+    }
+
+    @Test
+    fun driveTimesBetweenPlaces() = runBlocking {
+        live()
+        val points = listOf(LatLng(51.4873, -0.1690), LatLng(51.7520, -1.2577), LatLng(51.4527, -0.1470))
+        val t = ValhallaRouteProvider(ValhallaRouteProvider.Endpoint.FOSSGIS).driveTimes(app.waypoint.trip.RouteOptions(avoidTolls = true)).between(points)
+        println("drive times $t")
+        // London to Oxford is beyond the public matrix: this one comes from a route.
+        assertTrue(t[0][1]!! in 3_000.0..8_000.0 && t[0][2]!! in 300.0..2_000.0, "$t")
+    }
 }

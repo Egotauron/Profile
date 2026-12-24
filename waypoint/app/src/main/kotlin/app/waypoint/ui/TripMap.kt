@@ -55,17 +55,6 @@ import org.maplibre.spatialk.geojson.Position
 /** False in screenshot tests, where MapLibre's native renderer isn't available. */
 val LocalMapRendering = androidx.compose.runtime.staticCompositionLocalOf { true }
 
-object MapStyles {
-    // OpenFreeMap: no key, no account (spec §2.1). Day style: Settings, Appearance (LocalDayMapStyle).
-    const val DAY = "https://tiles.openfreemap.org/styles/liberty"
-    /**
-     * OpenFreeMap's "dark" style with readable roads: its streets are near-black on black, so
-     * tools/night_style.py repaints roads, paths and street names in greys. Bundled with the app;
-     * tiles, fonts and icons still come from OpenFreeMap.
-     */
-    const val NIGHT = "asset://styles/night.json"
-}
-
 internal enum class LineKind { DRIVE, WALK, CYCLE, BUS, TUBE, TRAIN, TRAM }
 
 private fun LineKind.color(route: Color): Color = when (this) {
@@ -123,17 +112,18 @@ fun TripMap(
 ) = androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
     // In drive view you sit about 70% of the way down: MapLibre centres the target in what the
     // top padding leaves.
+    val look = LocalLook.current
     val padTop = maxHeight * DRIVE_PAD_TOP
     val puck = driveView && followUser && user != null
     @Composable
     fun Puck() {
-        if (puck) DrivePuck(heading != null, Modifier.align(androidx.compose.ui.Alignment.TopCenter).offset(y = padTop + (maxHeight - padTop) / 2 - DRIVE_PUCK / 2))
+        if (puck) DrivePuck(heading != null, Modifier.align(androidx.compose.ui.Alignment.TopCenter).offset(y = padTop + (maxHeight - padTop) / 2 - drivePuckSize(look, heading != null) / 2))
     }
     if (!LocalMapRendering.current) {
         androidx.compose.foundation.layout.Box(
-            Modifier.matchParentSize().background(if (dark) Color(0xFF1E2A26) else Color(0xFFDCE6E0)),
+            Modifier.matchParentSize().background(if (dark) Color(0xFF1E1F21) else Color(0xFFE4E5E7)),
             contentAlignment = androidx.compose.ui.Alignment.Center,
-        ) { androidx.compose.material3.Text("map", color = Color(0xFF7A8A83)) }
+        ) { androidx.compose.material3.Text("map", color = Color(0xFF85888C)) }
         Puck()
         return@BoxWithConstraints
     }
@@ -201,7 +191,7 @@ fun TripMap(
 
     MaplibreMap(
         modifier = Modifier.matchParentSize(),
-        baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else LocalDayMapStyle.current),
+        baseStyle = BaseStyle.Uri(look.mapUrl),
         cameraState = camera,
         onMapClick = { _, _ -> onMapTap?.invoke(); ClickResult.Pass },
         onMapLongClick = { position, _ ->
@@ -230,9 +220,9 @@ fun TripMap(
         // In drive view you're the arrow over the map (Puck), not a dot on it.
         if (user != null && !puck) {
             val me = rememberGeoJsonSource(GeoJsonData.JsonString(pointGeoJson(user)))
-            CircleLayer(id = "me-halo", source = me, color = const(Palette.Drive), opacity = const(0.2f), radius = const(16.dp))
+            CircleLayer(id = "me-halo", source = me, color = const(look.marker), opacity = const(0.2f), radius = const((look.markerSize.dot * 0.9f).dp))
             CircleLayer(
-                id = "me", source = me, color = const(Palette.Drive), radius = const(7.dp),
+                id = "me", source = me, color = const(look.marker), radius = const((look.markerSize.dot / 2f - 2).dp),
                 strokeColor = const(Color.White), strokeWidth = const(2.5.dp),
             )
         }
@@ -243,19 +233,22 @@ fun TripMap(
 private const val DRIVE_ZOOM = 16.0
 private const val DRIVE_TILT = 45.0
 private const val DRIVE_PAD_TOP = 0.4f
-private val DRIVE_PUCK = 44.dp
+/** An arrow big enough to read at a glance; standing still, no bigger than the ordinary dot. */
+private fun drivePuckSize(look: Look, moving: Boolean) = (if (moving) look.markerSize.arrow else look.markerSize.dot).dp
 
 /** You in drive view: an arrow pointing the way you're going (the map turns with you); a dot until you move. */
 @Composable
-private fun DrivePuck(moving: Boolean, modifier: Modifier) {
+internal fun DrivePuck(moving: Boolean, modifier: Modifier) {
+    val look = LocalLook.current
+    val size = drivePuckSize(look, moving)
     androidx.compose.material3.Surface(
-        modifier.size(DRIVE_PUCK), shape = androidx.compose.foundation.shape.CircleShape, color = Palette.Drive,
-        border = androidx.compose.foundation.BorderStroke(3.dp, Color.White), shadowElevation = 6.dp,
+        modifier.size(size), shape = androidx.compose.foundation.shape.CircleShape, color = look.marker,
+        border = androidx.compose.foundation.BorderStroke(2.5.dp, Color.White), shadowElevation = 4.dp,
     ) {
         androidx.compose.foundation.layout.Box(contentAlignment = androidx.compose.ui.Alignment.Center) {
             if (moving) {
                 androidx.compose.material3.Icon(
-                    androidx.compose.material.icons.Icons.Filled.Navigation, "You", tint = Color.White, modifier = Modifier.size(24.dp),
+                    androidx.compose.material.icons.Icons.Filled.Navigation, "You", tint = readableOn(look.marker), modifier = Modifier.size(size * 0.56f),
                 )
             }
         }
@@ -371,7 +364,7 @@ fun TripLayers(
     afterSegment: Int = -1,
     currentLeg: Int? = null,
 ) {
-    val routeColour = LocalRouteColour.current
+    val look = LocalLook.current
     val tiers = remember(plan, fromLeg, afterSegment, currentLeg) { lineCollections(plan, fromLeg, afterSegment, currentLeg ?: fromLeg) }
     val stops = remember(trip, start, fromLeg) { stopsGeoJson(trip, start, fromLeg) }
     val transitStops = remember(plan, fromLeg, afterSegment) { transitStopsGeoJson(plan, fromLeg, afterSegment) }
@@ -381,12 +374,12 @@ fun TripLayers(
             val source = rememberGeoJsonSource(GeoJsonData.JsonString(lines.getValue(kind)))
             LineLayer(
                 id = "casing-$tier-$kind", source = source, opacity = const(opacity),
-                color = const(if (dark) Color(0xFF0D1412) else Color.White), width = const(9.dp),
+                color = const(if (dark) Color(0xFF101113) else Color.White), width = const((look.routeWidth + 3.5f).dp),
                 cap = const(LineCap.Round), join = const(LineJoin.Round),
             )
             LineLayer(
                 id = "line-$tier-$kind", source = source, opacity = const(opacity),
-                color = const(kind.color(routeColour)), width = const(if (kind == LineKind.WALK) 4.dp else 5.5.dp),
+                color = const(kind.color(look.route)), width = const((if (kind == LineKind.WALK) look.routeWidth * 0.73f else look.routeWidth).dp),
                 dasharray = if (kind == LineKind.WALK) const(listOf(0.1, 1.8)) else org.maplibre.compose.expressions.dsl.nil(),
                 cap = const(LineCap.Round), join = const(LineJoin.Round),
             )
@@ -399,14 +392,14 @@ fun TripLayers(
     )
     val stopSource = rememberGeoJsonSource(GeoJsonData.JsonString(stops))
     CircleLayer(
-        id = "stops", source = stopSource, color = const(Palette.Amber), radius = const(12.dp),
-        strokeColor = const(Palette.Pine), strokeWidth = const(2.5.dp),
+        id = "stops", source = stopSource, color = const(look.stop), radius = const(12.dp),
+        strokeColor = const(readableOn(look.stop)), strokeWidth = const(2.5.dp),
     )
     SymbolLayer(
         id = "stop-numbers", source = stopSource,
         textField = feature["n"].asString().cast(),
         textFont = const(listOf("Noto Sans Bold")),
-        textSize = const(13.sp), textColor = const(Palette.Pine), textAllowOverlap = const(true),
+        textSize = const(13.sp), textColor = const(readableOn(look.stop)), textAllowOverlap = const(true),
     )
 }
 
