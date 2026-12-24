@@ -238,7 +238,7 @@ fun TripBuilderScreen(
                 MapButton(Icons.Filled.Bookmarks, "Saved", onSaved)
                 MapButton(Icons.Filled.Settings, "Settings", onSettings)
             }
-            QuickButtons(
+            if (settings.showQuickButtons) QuickButtons(
                 favourites,
                 onGo = vm::directionsTo,
                 onSet = { category -> onSearch(PickTarget.Favourite(category)) },

@@ -124,7 +124,7 @@ class CarMessageScreen(carContext: CarContext, private val text: String) : Scree
 class CarRoutePreviewScreen(carContext: CarContext, private val plan: Plan) : ComposableScreen(carContext) {
     @Composable
     override fun content() {
-        app.waypoint.ui.MapAppearance(carContext.graph.settings.current) {
+        app.waypoint.ui.MapAppearance(carContext.graph.settings.current, carContext.isDarkMode) {
             TripMap(Modifier.fillMaxSize(), plan.trip, plan, plan.start, dark = carContext.isDarkMode)
         }
     }

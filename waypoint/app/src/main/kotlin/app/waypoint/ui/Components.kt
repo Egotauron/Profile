@@ -44,14 +44,14 @@ import app.waypoint.trip.TransitVehicle
 import app.waypoint.trip.TravelMode
 import app.waypoint.trip.Warning
 
-/** The amber stop number used on the map and in lists. */
+/** The stop number used on the map and in lists. */
 @Composable
 fun StopBadge(n: Int, size: Dp = 28.dp) {
     Box(
-        Modifier.size(size).background(Palette.Amber, CircleShape),
+        Modifier.size(size).background(LocalLook.current.stop, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text("$n", color = Palette.Pine, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
+        Text("$n", color = readableOn(LocalLook.current.stop), fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
     }
 }
 

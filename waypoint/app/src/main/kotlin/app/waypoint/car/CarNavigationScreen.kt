@@ -31,7 +31,6 @@ import app.waypoint.session.SessionState
 import app.waypoint.trip.StopWait
 import app.waypoint.trip.TripPhase
 import app.waypoint.ui.Format
-import app.waypoint.ui.MapStyles
 import app.waypoint.ui.TripLayers
 import androidx.compose.runtime.remember
 import com.stadiamaps.ferrostar.maplibreui.routeline.RouteOverlayBuilder
@@ -110,17 +109,16 @@ class CarNavigationScreen(carContext: CarContext) : ComposableScreen(carContext,
         if (s.segment is SegmentUi.Guiding && s.atStop == null) {
             val state = rememberNavigationMapState()
             SideEffect { mapState = state }
-            app.waypoint.ui.MapAppearance(graph.settings.current) {
+            app.waypoint.ui.MapAppearance(graph.settings.current, dark) {
                 CarAppNavigationView(
                     modifier = Modifier.fillMaxSize(),
-                    styleUrl = if (dark) MapStyles.NIGHT else graph.settings.current.dayMap.url,
+                    styleUrl = graph.settings.current.mapUrl(dark),
                     navigationMapState = state,
                     viewModel = session.mapViewModel,
-                    // The route in the colour chosen in Settings, Appearance.
-                    routeOverlayBuilder = remember {
-                        val colour = androidx.compose.ui.graphics.Color(graph.settings.current.routeColour.argb)
-                        RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = colour) } })
-                    },
+                    // The route in the colour and width chosen in Settings.
+                    routeOverlayBuilder = app.waypoint.ui.LocalLook.current.let { look -> remember(look) {
+                        RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = look.route, lineWidth = look.guidedWidth) } })
+                    } },
                     surfaceAreaTracker = surfaceTracker,
                 ) { _ ->
                     // Ferrostar draws the step being guided; this adds the rest of the trip.
@@ -130,7 +128,7 @@ class CarNavigationScreen(carContext: CarContext) : ComposableScreen(carContext,
         } else {
             SideEffect { mapState = null }
             val focus = s.legIndex ?: s.atStop?.let { it.stopIndex + 1 }
-            app.waypoint.ui.MapAppearance(graph.settings.current) {
+            app.waypoint.ui.MapAppearance(graph.settings.current, dark) {
                 TripMap(
                     Modifier.fillMaxSize(), s.plan?.trip, s.plan, s.plan?.start, dark, user = s.userLocation, focusLeg = focus,
                     fromLeg = focus ?: 0, afterSegment = if (s.legIndex != null) s.segmentIndex - 1 else -1,

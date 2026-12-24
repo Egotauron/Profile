@@ -6,10 +6,14 @@ so streets off your route are hard to see while navigating. This repaints roads,
 railways and street names in readable greys (brighter for bigger roads) and leaves everything
 else as it is. Tiles, fonts and icons still come from OpenFreeMap.
 
-    python3 tools/night_style.py   # writes app/src/main/assets/styles/night.json
+A second version, "navy", is the same map with its greys turned dark blue and slightly lifted.
+
+    python3 tools/night_style.py   # writes night.json and night_navy.json in app/src/main/assets/styles
 """
+import colorsys
 import json
 import pathlib
+import re
 import urllib.request
 
 SOURCE = "https://tiles.openfreemap.org/styles/dark"
@@ -53,10 +57,46 @@ def build(style: dict) -> dict:
     return style
 
 
+COLOUR = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?$|(rgb|hsl)a?\(.*\)$")
+
+
+def rgba(text: str) -> tuple:
+    """A CSS colour as red, green, blue (0-1) and alpha."""
+    if text.startswith("#"):
+        digits = text[1:] if len(text) == 7 else "".join(c * 2 for c in text[1:])
+        return (*(int(digits[i:i + 2], 16) / 255 for i in (0, 2, 4)), 1.0)
+    kind, inner = text.split("(", 1)
+    n = [float(x.strip().rstrip("%")) for x in inner.rstrip(")").split(",")]
+    alpha = n[3] if len(n) > 3 else 1.0
+    if kind.startswith("rgb"):
+        return (n[0] / 255, n[1] / 255, n[2] / 255, alpha)
+    return (*colorsys.hls_to_rgb(n[0] / 360, n[2] / 100, n[1] / 100), alpha)
+
+
+def navy(style):
+    """Every grey as a dark blue of the same standing; colours that aren't grey stay."""
+    if isinstance(style, dict):
+        return {k: navy(v) for k, v in style.items()}
+    if isinstance(style, list):
+        return [navy(v) for v in style]
+    if not isinstance(style, str) or not COLOUR.match(style):
+        return style
+    r, g, b, alpha = rgba(style)
+    if max(r, g, b) - min(r, g, b) > 0.12:
+        return style
+    light = (max(r, g, b) + min(r, g, b)) / 2
+    # Backgrounds take the most blue; names stay nearly white.
+    r, g, b = colorsys.hls_to_rgb(218 / 360, light + 0.055 * (1 - light), 0.36 * (1 - light) ** 1.5)
+    return f"rgba({round(r * 255)},{round(g * 255)},{round(b * 255)},{alpha:g})"
+
+
 if __name__ == "__main__":
     request = urllib.request.Request(SOURCE, headers={"User-Agent": "waypoint-style-builder"})
     with urllib.request.urlopen(request, timeout=30) as r:
         style = json.load(r)
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(build(style), separators=(",", ":")))
+    blue = navy(json.loads(OUT.read_text()))
+    blue["name"] = "Waypoint navy (OpenFreeMap dark, readable roads, in blue)"
+    (OUT.parent / "night_navy.json").write_text(json.dumps(blue, separators=(",", ":")))
     print(f"wrote {OUT} ({OUT.stat().st_size} bytes)")

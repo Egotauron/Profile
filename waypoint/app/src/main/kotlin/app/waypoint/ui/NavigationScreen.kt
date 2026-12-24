@@ -98,6 +98,7 @@ import org.maplibre.compose.map.OrnamentOptions
 import org.maplibre.compose.map.MapOptions
 import com.stadiamaps.ferrostar.maplibreui.routeline.RouteOverlayBuilder
 import com.stadiamaps.ferrostar.maplibreui.routeline.BorderedPolyline
+import com.stadiamaps.ferrostar.maplibreui.NavigationMapPuckStyle
 import com.stadiamaps.ferrostar.maplibreui.NavigationMapView
 import kotlinx.coroutines.delay
 
@@ -232,15 +233,15 @@ fun NavigationScreen(
             tilted = settings.tiltedMap,
             aboveY = sheetTopDp,
         )
-        val routeColour = LocalRouteColour.current
-        val routeLine = remember(routeColour) {
-            RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = routeColour) } })
+        val look = LocalLook.current
+        val routeLine = remember(look.route, look.routeWidth) {
+            RouteOverlayBuilder(navigationPath = { u -> u.routeGeometry?.let { BorderedPolyline(points = it, color = look.route, lineWidth = look.guidedWidth) } })
         }
         // Ferrostar's map only. The banner, buttons and bottom slot are Waypoint's: Ferrostar's
         // own navigation screen adds a centre button that fights the follow camera.
         Box(Modifier.fillMaxSize()) {
             NavigationMapView(
-                baseStyle = BaseStyle.Uri(if (dark) MapStyles.NIGHT else LocalDayMapStyle.current),
+                baseStyle = BaseStyle.Uri(look.mapUrl),
                 navigationMapState = mapState,
                 uiState = ui,
                 mapOptions = MapOptions(
@@ -254,6 +255,9 @@ fun NavigationScreen(
                     ),
                 ),
                 routeOverlayBuilder = routeLine,
+                locationPuckStyle = NavigationMapPuckStyle(
+                    dotFillColorCurrentLocation = look.marker, dotFillColorOldLocation = look.marker, bearingColor = look.pointer, dotRadius = look.guidedDot,
+                ),
             ) { _ ->
                 // Ferrostar draws the segment being guided; this adds the rest of the trip.
                 TripLayers(plan.trip, plan, null, dark, fromLeg = state.legIndex ?: 0, afterSegment = state.segmentIndex)

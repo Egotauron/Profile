@@ -37,7 +37,7 @@ The app builds in two versions from the same code:
 | App ID | `app.waypoint` | `app.waypoint.maps` |
 | Updates | From GitHub (below) | Through Google Play |
 | WhatsApp call audio button and call reports | Yes | No: Play doesn't allow the accessibility service it needs |
-| Settings → *Get the latest version* | Yes | No: Play doesn't allow apps to update themselves |
+| Settings → About → *Get the latest version* | Yes | No: Play doesn't allow apps to update themselves |
 
 Android Studio builds *personal* unless you pick *play* under Build Variants. Every merge into `main` also builds the Play version as `Waypoint-play.aab` on the same GitHub release, ready to upload in the Play Console. It's signed with the same key, which Play uses as your upload key.
 
@@ -47,7 +47,7 @@ Every change merged into `main` builds a new APK automatically (`.github/workflo
 
 **https://github.com/Egotauron/Profile/releases/latest/download/Waypoint.apk**
 
-Open that link on your phone, then open the download to update. Settings → *Get the latest version* opens the same page.
+Open that link on your phone, then open the download to update. Settings → About → *Get the latest version* opens the same page.
 
 New versions have to be signed with the same key as the app on your phone, or Android refuses the update. Add that key once, as two repository secrets:
 1. On GitHub: **Settings → Secrets and variables → Actions → New repository secret**.
@@ -74,7 +74,7 @@ tfl.appKey=your-tfl-app-key        # https://api-portal.tfl.gov.uk
 
 Anything published in an app can be pulled out of it, so watch the usage graph in the Stadia dashboard and rotate the key there if it's ever abused. Stadia's terms don't allow putting your own server in front of their API, so the app calls Stadia directly.
 
-In your own build you can still type a different key in **Settings → Routing**. The Play Store build hides those fields.
+In your own build you can still type a different key in **Settings → Advanced**. The Play Store build hides those fields.
 
 A Stadia key also lets the app actually drive around the Congestion Charge zone. The public server rejects polygons that large, so without a key the app shows the charge-zone warning instead.
 
@@ -108,9 +108,10 @@ If a trip is already running when the car connects, the car opens straight on it
   - At each stop you get an Auto countdown (*Start now · Pause*) or a Manual card (*Start next leg · Skip next stop*).
 - **Changing your mind on the way:** *Add a stop* (map button or ⋯) finds a place (petrol, charging, coffee, toilets and parking on the way are one tap; also in Android Auto, under ⋯) and asks when to go: next, or after any stop still ahead, with the time each adds. ⋯ → *Skip …* drops the stop you're heading to. Only what comes after the change is planned again, and a new way from here starts in the direction you're facing. On a bus or train, the next stop can't be changed until you're off.
 - **Transit legs:** you walk to the stop with guidance. The app shows TfL live arrivals while you wait, alerts *Get off at the next stop*, and re-plans if you miss the connection.
-- **Music:** in Settings → *Music when a trip starts*, choose to resume what you last played or play a playlist from your default player. Players that don't let other apps browse them fall back to resuming.
-- **ULEZ:** turn off *My car meets the ULEZ standards* in Settings if it doesn't; London drives then show a ULEZ warning.
-- **Try it at home:** Settings → Testing → *Simulate location*. The app then follows each route without moving.
+- **Your look:** Settings → *Colours and theme* sets the accent (any colour, or your wallpaper's), plain grey, tinted or black backgrounds, and separate colours for the banner, route, position and stops. *Map and buttons* has the day and night maps, sizes, and which buttons the map shows. Text stays readable whatever you pick.
+- **Music:** in Settings → *Music*, choose to resume what you last played or play a playlist from your default player. Players that don't let other apps browse them fall back to resuming.
+- **ULEZ:** turn off *Meets the ULEZ standards* in Settings → *Routes and stops* if it doesn't; London drives then show a ULEZ warning.
+- **Try it at home:** Settings → Advanced → *Simulate driving*. The app then follows each route without moving.
 
 ## When things go wrong
 
@@ -130,7 +131,7 @@ If a trip is already running when the car connects, the car opens straight on it
 - **Live traffic:** none. Drive times are Valhalla × a factor per area (central London / rest of London / elsewhere) × time (weekday peaks / other).
   - Starting factors: ×1.4 / ×1.2 / ×1.0.
   - Every finished drive nudges its factor (exponentially weighted).
-  - You can see the factors and reset them in Settings.
+  - You can see the factors and reset them in Settings → Advanced.
 - **The trip runtime (`TripRuntime`) is plain Kotlin.** `TripSession` (with the `TripSessionService` foreground service) carries out what it decides. Phone and car screens are both views of that one session, so the trip carries on when Android Auto connects or disconnects.
 
 ## Tests
@@ -172,6 +173,6 @@ cargo run --release -- ../../providers/build/simulation/routes   # or ../../trip
 
 ## Data and licences
 
-Waypoint's own code is under the [MIT licence](LICENSE). Every library it uses, and its licence, is listed in the app under Settings → Open-source licences.
+Waypoint's own code is under the [MIT licence](LICENSE). Every library it uses, and its licence, is listed in the app under Settings → About → Open-source licences.
 
 Map data © OpenStreetMap contributors. Tiles by OpenFreeMap. Routing by Valhalla via Stadia Maps or the FOSSGIS server. Search by Stadia Maps, with Photon (komoot) as backup. Powered by TfL Open Data. Transit outside London from Transitous. Navigation by Ferrostar (BSD-3).

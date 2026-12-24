@@ -31,6 +31,8 @@ class MapControls(
 @Composable
 fun rememberMapControls(music: MusicController): MapControls {
     val context = LocalContext.current
+    // Which buttons to show: Settings, Map.
+    val settings by context.graph.settings.settings.collectAsState()
     var musicOpen by remember { mutableStateOf(false) }
     val now by music.nowPlaying.collectAsState()
     val access by music.access.collectAsState()
@@ -226,8 +228,8 @@ fun rememberMapControls(music: MusicController): MapControls {
 
     return MapControls(
         buttons = {
-            MusicButton(appIcon, musicOpen, onToggle = { musicOpen = !musicOpen; if (musicOpen) callsOpen = false }, onLongPress = { pickPlayer = true })
-            CallButton(live = liveCall != null, open = callsOpen) { callsOpen = !callsOpen; if (callsOpen) musicOpen = false }
+            if (settings.showMusicButton) MusicButton(appIcon, musicOpen, onToggle = { musicOpen = !musicOpen; if (musicOpen) callsOpen = false }, onLongPress = { pickPlayer = true })
+            if (settings.showCallButton) CallButton(live = liveCall != null, open = callsOpen) { callsOpen = !callsOpen; if (callsOpen) musicOpen = false }
         },
         panel = panel,
     )

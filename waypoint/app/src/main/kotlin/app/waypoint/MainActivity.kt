@@ -1,5 +1,7 @@
 package app.waypoint
 
+import app.waypoint.ui.SettingsPageScreen
+import app.waypoint.ui.SettingsPage
 import app.waypoint.ui.PickTarget
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -66,7 +68,7 @@ class MainActivity : ComponentActivity() {
                 app.waypoint.data.ThemeMode.LIGHT -> false
                 app.waypoint.data.ThemeMode.DARK -> true
             }
-            WaypointTheme(dark = dark, palette = look.palette, route = look.routeColour, dayMap = look.dayMap) {
+            WaypointTheme(dark = dark, settings = look) {
                 val nav = rememberNavController()
                 val vm: BuilderViewModel = viewModel()
                 val session = graph.session
@@ -149,7 +151,11 @@ class MainActivity : ComponentActivity() {
                         composable("search") { SearchScreen(vm) { nav.popBackStack() } }
                         composable("timeline") { TimelineScreen(vm) { nav.popBackStack() } }
                         composable("saved") { SavedScreen(vm) { nav.popBackStack() } }
-                        composable("settings") { SettingsScreen(onLicences = { nav.navigate("licences") }) { nav.popBackStack() } }
+                        composable("settings") { SettingsScreen(onOpen = { page -> nav.navigate("settings/${page.name}") }) { nav.popBackStack() } }
+                        composable("settings/{page}") { entry ->
+                            val page = SettingsPage.entries.firstOrNull { it.name == entry.arguments?.getString("page") } ?: SettingsPage.ABOUT
+                            SettingsPageScreen(page, onLicences = { nav.navigate("licences") }) { nav.popBackStack() }
+                        }
                         composable("licences") { app.waypoint.ui.LicencesScreen { nav.popBackStack() } }
                         composable("navigate") {
                             NavigationScreen(
